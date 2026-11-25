@@ -119,6 +119,11 @@ INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rati
   ('test_avaliacao_a', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_a', 5, now()),
   ('test_avaliacao_b', 'test_fornecedor_1', 'test_comprador_b', 'test_pedido_entregue_b', 2, now());
 
+-- Fixtures do caso 17 (IntencaoCompra, E4 passo 4.3).
+INSERT INTO "IntencaoCompra" (id, "compradorId", "produtoId", "hubId", quantidade, "vigenciaFim") VALUES
+  ('test_intencao_a', 'test_comprador_a', 'test_produto_1', 'test_hub_1', 10, now() + interval '7 days'),
+  ('test_intencao_b', 'test_comprador_b', 'test_produto_1', 'test_hub_1', 5, now() + interval '7 days');
+
 -- --- Caso 1: sessao do Comprador A ------------------------------------------
 
 SET LOCAL ROLE app_comprador;
@@ -838,6 +843,55 @@ BEGIN
     bloqueado := true;
   END;
   PERFORM pg_temp.registrar('caso 16d: app_auth NAO le HubLogistico (sem GRANT, nunca precisou)', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 17: IntencaoCompra (E4 passo 4.3) ---------------------------------
+-- Mesmo padrao do caso 1 (comprador A vs B) + app_service le todas
+-- (preparado pro job de casamento da E5, ainda nao implementado).
+
+DO $$
+DECLARE
+  cnt_a int;
+  ve_b  boolean;
+  cnt_service int;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  SELECT count(*) INTO cnt_a FROM "IntencaoCompra" WHERE id = 'test_intencao_a';
+  SELECT EXISTS(SELECT 1 FROM "IntencaoCompra" WHERE id = 'test_intencao_b') INTO ve_b;
+  PERFORM pg_temp.registrar('caso 17a: comprador A ve a propria intencao e NAO a de B',
+    cnt_a = 1 AND NOT ve_b, format('cnt_a=%s ve_b=%s', cnt_a, ve_b));
+
+  RESET app.comprador_id;
+  RESET ROLE;
+
+  SET LOCAL ROLE app_service;
+  SELECT count(*) INTO cnt_service FROM "IntencaoCompra" WHERE id IN ('test_intencao_a', 'test_intencao_b');
+  PERFORM pg_temp.registrar('caso 17b: app_service le as intencoes de ambos os compradores',
+    cnt_service = 2, format('cnt_service=%s', cnt_service));
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  -- 17c: comprador A nao consegue INSERIR uma intencao em nome de B
+  -- (WITH CHECK de intencaocompra_own_insert).
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+  BEGIN
+    INSERT INTO "IntencaoCompra" (id, "compradorId", "produtoId", "hubId", quantidade, "vigenciaFim")
+    VALUES ('test_intencao_forjada', 'test_comprador_b', 'test_produto_1', 'test_hub_1', 1, now() + interval '7 days');
+  EXCEPTION WHEN insufficient_privilege OR OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 17c: comprador A nao insere intencao em nome de B (WITH CHECK)', bloqueado);
+  RESET app.comprador_id;
   RESET ROLE;
 END
 $$;

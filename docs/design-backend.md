@@ -506,6 +506,23 @@ REVOKE UPDATE ON "PedidoLote" FROM app_comprador;
 -- como app_service (secao 4.2), nao como app_comprador.
 ```
 
+**Achado real (25/11/2026, E4 passo 4.3, `IntencaoCompra.status`)**: a
+premissa de que uma coluna com `@default(...)` pode ficar fora do
+`GRANT INSERT` "porque o Postgres aplica o `DEFAULT` sozinho" é **falsa**
+para o Prisma. Confirmado com `DEBUG=prisma:query`: o Prisma Client
+SEMPRE inclui explicitamente, no `INSERT`, qualquer coluna com
+`@default(...)` no schema — calcula o valor no client (seja uma função
+como `now()` ou um literal de enum) e manda no `VALUES`, nunca delega
+pro `DEFAULT` do banco. Isso vale pra **toda** coluna com `@default` no
+projeto, não só `IntencaoCompra.status` — é por isso que `createdAt`
+(`@default(now())`) já precisava estar no `GRANT` em todas as tabelas
+onde isso foi testado de verdade (Avaliacao, Produto, DisponibilidadeFornecedor
+etc.). `costShare`/`sentimentScore` continuam fora da lista com
+segurança porque são `Float?` **sem** `@default` — only coluna com
+`@default` precisa deste cuidado. Regra prática: toda coluna com
+`@default` que participa de um `GRANT INSERT` por coluna entra na lista,
+mesmo que a intenção seja "ninguém nunca escreve isso explicitamente".
+
 **Camada 2 — Zod no DTO** (`AderirLoteSchema`, seção 2.3): o schema nem
 aceita `costShare` como campo de entrada, então o erro — se alguém tentar
 mandar esse campo — é `VALIDACAO` (400) na borda da API, antes de chegar no

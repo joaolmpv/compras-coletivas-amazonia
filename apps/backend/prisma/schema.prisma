@@ -106,14 +106,15 @@ model SessaoRefreshToken {
 }
 
 model Comprador {
-  id          String       @id @default(cuid())
-  name        String
-  document    String       @unique // CNPJ
-  email       String       @unique
-  createdAt   DateTime     @default(now())
-  usuario     Usuario?
-  pedidosLote PedidoLote[]
-  avaliacoes  Avaliacao[]
+  id              String           @id @default(cuid())
+  name            String
+  document        String           @unique // CNPJ
+  email           String           @unique
+  createdAt       DateTime         @default(now())
+  usuario         Usuario?
+  pedidosLote     PedidoLote[]
+  avaliacoes      Avaliacao[]
+  intencoesCompra IntencaoCompra[] // D-B / E4 passo 4.3
 }
 
 model Fornecedor {
@@ -149,6 +150,7 @@ model Produto {
   fornecedorId                  String
   fornecedor                    Fornecedor                  @relation(fields: [fornecedorId], references: [id])
   lotes                         Lote[]
+  intencoesCompra               IntencaoCompra[] // D-B / E4 passo 4.3
   // D-B (E3). Dois lados pro MESMO par de modelos -- a relacao simples
   // (so produtoId) e a relacao composta (produtoId+fornecedorId, pra
   // travar fornecedorId contra o dono real do produto) tem que ter nomes
@@ -180,6 +182,7 @@ model HubLogistico {
   capacityM3        Float
   lotes             Lote[]
   disponibilidades  DisponibilidadeFornecedor[] // D-B (E3)
+  intencoesCompra   IntencaoCompra[] // D-B / E4 passo 4.3
 }
 
 // D-B (decisao 12/11/2026, design-backend.md 13.2): o fornecedor declara,
@@ -228,6 +231,33 @@ model DisponibilidadeFornecedor {
   createdAt             DateTime     @default(now())
 
   @@index([produtoId, hubId])
+}
+
+enum StatusIntencaoCompra {
+  ATIVA
+  EXPIRADA // vigenciaFim passou sem casar -- quem marca isso ainda nao existe (job futuro, E5 ou dedicado)
+  CASADA // job de casamento (E5) encontrou DisponibilidadeFornecedor compativel
+}
+
+// D-B / E4 passo 4.3: comprador registra intencao de compra, sem
+// compromisso financeiro (so existe de verdade quando um Lote CANDIDATO
+// confirmado vira ABERTO e o comprador adere via PedidoLote). Sem
+// @@unique -- um comprador pode ter varias intencoes, inclusive repetidas
+// pro mesmo produto+hub (quantidades diferentes, por exemplo).
+model IntencaoCompra {
+  id          String               @id @default(cuid())
+  compradorId String
+  comprador   Comprador            @relation(fields: [compradorId], references: [id])
+  produtoId   String
+  produto     Produto              @relation(fields: [produtoId], references: [id])
+  hubId       String
+  hub         HubLogistico         @relation(fields: [hubId], references: [id])
+  // Em Produto.unidadeComercial, nao m3/kg -- mesmo padrao de
+  // DisponibilidadeFornecedor.quantidadeMinima/Maxima e PedidoLote.quantidade.
+  quantidade  Float // CHECK > 0 na migration
+  vigenciaFim DateTime
+  status      StatusIntencaoCompra @default(ATIVA)
+  createdAt   DateTime             @default(now())
 }
 
 model Lote {
