@@ -34,7 +34,8 @@
 - ✅ RLS em `HubLogistico` — catálogo público, sem escrita via API (commit `4e70485`)
 - ✅ `migrate diff --exit-code = 0` confirmado após cada passo
 - ✅ `npm run test:rls`: **55/55 casos passando**
-- ⏳ `IntencaoCompra` ← **PRÓXIMO**
+- ✅ `IntencaoCompra` (commit `0149854`) — módulo `src/lotes/`, `test:rls` 55 → 58 casos
+- ⏳ Estado `CANDIDATO` e confirmação do fornecedor ← **PRÓXIMO**
 
 ---
 
@@ -52,13 +53,13 @@
 1. Migration SQL: RLS habilitada, política de leitura para app_comprador/app_fornecedor/app_service — sem escrita via API
 2. Testes: 4 casos novos no test:rls (16a a 16d) — total agora 55/55
 
-#### Passo 4.3 — IntencaoCompra ← PRÓXIMO
-1. Migration: tabela com status enum (`ATIVA`, `EXPIRADA`, `CASADA`)
-2. RLS: comprador vê suas; `app_service` lê todas
-3. CRUD: criar/cancelar intenção (endpoint comprador)
-4. Testes unitários + e2e
+#### Passo 4.3 — IntencaoCompra ✅ concluído (commit `0149854`)
+1. Migration: tabela com status enum (`ATIVA`, `EXPIRADA`, `CASADA`) — "cancelar" é DELETE físico, não um 4º status
+2. RLS: comprador vê/cria/cancela suas; `app_service` lê todas
+3. CRUD: `POST/GET/DELETE /intencoes` (módulo `src/lotes/`)
+4. Testes: unit (lotes ~87%) + e2e (10 casos) + test:rls (17a-17c, 58/58 total)
 
-#### Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor
+#### Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor ← PRÓXIMO
 1. Status `CANDIDATO` no enum de `Lote`
 2. Endpoint `POST /lotes/:id/confirmar` (fornecedor dono)
 3. Trigger: validar que fornecedor confirma apenas lotes do seu produto/hub

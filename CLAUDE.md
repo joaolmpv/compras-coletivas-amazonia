@@ -128,10 +128,11 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - ✅ RlsInterceptor fail-closed (`@DbRoleMeta` obrigatório) + checagem papel-vs-role + role `app_admin` (commit `55e08dc`)
 - ✅ RLS em `HubLogistico` — catálogo público, **sem escrita via API** (nenhum role de app grava nela, só leitura; commit `4e70485`)
 - ✅ `migrate diff --exit-code = 0` confirmado após cada etapa acima
-- ✅ `npm run test:rls`: **55/55 casos passando** (34 da E1 + 21 acrescentados nesta E4)
+- ✅ `IntencaoCompra` — módulo `src/lotes/`, RLS (comprador próprias + app_service todas), "cancelar" é DELETE físico (commit `0149854`)
+- ✅ `npm run test:rls`: **58/58 casos passando**
 
 **Ainda pendente na E4:**
-1. `IntencaoCompra`, estado `CANDIDATO`, confirmação do fornecedor ← **PRÓXIMO**
+1. Estado `CANDIDATO`, confirmação do fornecedor ← **PRÓXIMO**
 2. Adesão de comprador ao lote
 3. Rateio proporcional (integrar `fn_breakdown_lote`)
 4. `Pagamento` + `Repasse`
@@ -167,13 +168,13 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - Migration SQL: RLS habilitada + política única de leitura para `app_comprador`/`app_fornecedor`/`app_service` — catálogo público, **sem escrita via API** (não "restrita a app_fornecedor" — nenhum role de aplicação grava nela)
 - `test:rls` passou de 46 para 55 casos ao longo dos passos 4.1+4.2 (não há "caso 47"/"caso 48" isolados — foram 5 casos no passo 4.1 e 4 no passo 4.2, numerados 15a–15e e 16a–16d no arquivo)
 
-**Passo 4.3 — IntencaoCompra** ← PRÓXIMO
-- Migration: tabela `IntencaoCompra` (comprador, produto, hub, quantidade, `vigenciaFim`, status enum: `ATIVA`/`EXPIRADA`/`CASADA`)
-- RLS: comprador vê apenas suas; `app_service` lê todas
-- CRUD comprador: criar/cancelar intenção
-- Testes unitários + e2e
+**Passo 4.3 — IntencaoCompra** ✅ concluído (commit `0149854`)
+- Migration: tabela `IntencaoCompra` (comprador, produto, hub, quantidade em `Produto.unidadeComercial`, `vigenciaFim`, status enum: `ATIVA`/`EXPIRADA`/`CASADA`) + grant de INSERT na coluna `status` (achado real: Prisma sempre envia colunas `@default` explicitamente, nunca delega pro DEFAULT do banco — ver `design-backend.md` 4.4)
+- RLS: comprador vê/cria/cancela apenas suas; `app_service` lê todas
+- CRUD comprador: `POST/GET/DELETE /intencoes` (módulo `src/lotes/`) — "cancelar" é DELETE físico, sem 4º status
+- `test:rls`: 55 → 58 casos (17a–17c)
 
-**Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor**
+**Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor** ← PRÓXIMO
 - Status de `Lote`: `CANDIDATO` → confirmação do fornecedor → `ABERTO`
 - Endpoint: `POST /lotes/:id/confirmar` (fornecedor dono da disponibilidade)
 - Trigger: validar que fornecedor confirma apenas lotes do seu produto/hub
