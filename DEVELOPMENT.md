@@ -23,13 +23,18 @@
 | E4 — Lotes, intenção, adesão, rateio, pagamento | `feature/be-e4-lotes` | parcialmente feito — ver detalhes abaixo |
 
 ### E4 — O que já foi feito
+**Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
+
 - ✅ `Avaliacao` verificada: `pedidoLoteId` único, trigger `fn_avaliacao_requer_entregue`, enum `MotivoCancelamento`
 - ✅ Correção FK composta `DisponibilidadeFornecedor` no schema.prisma
 - ✅ `Produto`: campos `unidadeComercial`, `pesoPorUnidadeKg`, `volumePorUnidadeM3`, renomear `unitPrice → precoPorUnidade`
 - ✅ `PedidoLote.volumeM3 → quantidade`
 - ✅ `DisponibilidadeFornecedor`: `quantidadeMinimaM3/quantidadeMaximaM3 → quantidadeMinima/quantidadeMaxima`
-- ✅ `migrate diff --exit-code = 0` confirmado
-- ⏳ RlsInterceptor fail-closed + app_admin ← **PRÓXIMO**
+- ✅ RlsInterceptor fail-closed (`@DbRoleMeta` obrigatório, sem default implícito) + checagem papel-vs-role + role `app_admin` (commit `55e08dc`)
+- ✅ RLS em `HubLogistico` — catálogo público, sem escrita via API (commit `4e70485`)
+- ✅ `migrate diff --exit-code = 0` confirmado após cada passo
+- ✅ `npm run test:rls`: **55/55 casos passando**
+- ⏳ `IntencaoCompra` ← **PRÓXIMO**
 
 ---
 
@@ -38,16 +43,16 @@
 ### SEMANA 1: 24–29 nov
 **Meta: E4 completo**
 
-#### Passo 4.1 — RlsInterceptor fail-closed + app_admin
+#### Passo 4.1 — RlsInterceptor fail-closed + app_admin ✅ concluído (`55e08dc`)
 1. Migration SQL (`app_admin`, políticas RLS em `Lote`/`PedidoLote`)
 2. TypeScript: `RlsInterceptor` lança erro se rota sem `@DbRoleMeta`
-3. Teste: caso 47 no test:rls
+3. Testes: 5 casos novos no test:rls (não um único "caso 47" — 15a a 15e)
 
-#### Passo 4.2 — RLS em HubLogistico
-1. Migration SQL: RLS habilitado, política pública de leitura
-2. Teste: caso 48 no test:rls
+#### Passo 4.2 — RLS em HubLogistico ✅ concluído (`4e70485`)
+1. Migration SQL: RLS habilitada, política de leitura para app_comprador/app_fornecedor/app_service — sem escrita via API
+2. Testes: 4 casos novos no test:rls (16a a 16d) — total agora 55/55
 
-#### Passo 4.3 — IntencaoCompra
+#### Passo 4.3 — IntencaoCompra ← PRÓXIMO
 1. Migration: tabela com status enum (`ATIVA`, `EXPIRADA`, `CASADA`)
 2. RLS: comprador vê suas; `app_service` lê todas
 3. CRUD: criar/cancelar intenção (endpoint comprador)
@@ -218,4 +223,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 23/11/2026*
+*Última atualização: 25/11/2026 — correção de status (passos 4.1/4.2 já concluídos, ver seção E4)*

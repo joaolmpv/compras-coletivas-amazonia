@@ -107,7 +107,7 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - `fn_breakdown_lote` (SECURITY DEFINER, dono `app_definer`, fail-closed, restrita a participante do lote)
 - GRANT por coluna: `PedidoLote.costShare`, `Avaliacao.sentimentScore`
 - `LogAuditoria` append-only (REVOKE + trigger bloqueando UPDATE/DELETE/TRUNCATE)
-- `npm run test:rls`: **46 casos passando**
+- `npm run test:rls`: **46 casos passando** (na E1 — ver contagem atual na seção E4 abaixo)
 
 ### ✅ E2 — Autenticação (branch: `feature/be-e2-auth`, push de backup feito)
 - `Usuario` (argon2id, papel COMPRADOR/FORNECEDOR/ADMIN) + `SessaoRefreshToken`
@@ -121,20 +121,21 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - 112 unit + 40 e2e | cobertura catálogo ~92%
 
 ### 🔄 E4 — Lotes, intenção, adesão, rateio, pagamento (branch: `feature/be-e4-lotes`)
-**Concluído parcialmente:**
+**Concluído (corrigido em 25/11/2026 — a revisão anterior listava os itens 5 e 6 abaixo como pendentes; já estavam commitados):**
 - ✅ `Avaliacao` verificada (pedidoLoteId único, trigger, MotivoCancelamento enum)
 - ✅ Correção FK composta `DisponibilidadeFornecedor` no schema.prisma
 - ✅ Campos unidades comerciais + renomeações em `Produto`, `PedidoLote`, `DisponibilidadeFornecedor`
-- ✅ `migrate diff --exit-code = 0` confirmado
+- ✅ RlsInterceptor fail-closed (`@DbRoleMeta` obrigatório) + checagem papel-vs-role + role `app_admin` (commit `55e08dc`)
+- ✅ RLS em `HubLogistico` — catálogo público, **sem escrita via API** (nenhum role de app grava nela, só leitura; commit `4e70485`)
+- ✅ `migrate diff --exit-code = 0` confirmado após cada etapa acima
+- ✅ `npm run test:rls`: **55/55 casos passando** (34 da E1 + 21 acrescentados nesta E4)
 
 **Ainda pendente na E4:**
-1. Proposta 2/3: RlsInterceptor fail-closed + `app_admin` (migration SQL + código TS)
-2. Proposta 3/3: RLS em `HubLogistico` + caso 47 no test:rls
-3. `IntencaoCompra`, estado `CANDIDATO`, confirmação do fornecedor
-4. Adesão de comprador ao lote
-5. Rateio proporcional (integrar `fn_breakdown_lote`)
-6. `Pagamento` + `Repasse`
-7. Cobertura ≥70% nos novos módulos
+1. `IntencaoCompra`, estado `CANDIDATO`, confirmação do fornecedor ← **PRÓXIMO**
+2. Adesão de comprador ao lote
+3. Rateio proporcional (integrar `fn_breakdown_lote`)
+4. `Pagamento` + `Repasse`
+5. Cobertura ≥70% nos novos módulos
 
 ---
 
@@ -157,16 +158,16 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 
 **E4 — continuação** (branch: `feature/be-e4-lotes`)
 
-**Passo 4.1 — RlsInterceptor fail-closed + app_admin** ← PRÓXIMO
-- Migration SQL: criar `app_admin`, políticas SELECT em `Lote`/`PedidoLote`, UPDATE por coluna em `Lote`
+**Passo 4.1 — RlsInterceptor fail-closed + app_admin** ✅ concluído (commit `55e08dc`)
+- Migration SQL: criado `app_admin`, políticas SELECT em `Lote`/`PedidoLote`, UPDATE por coluna (`status`, `motivoCancelamento`) em `Lote`
 - TS: `RlsInterceptor` lança erro se rota sem `@DbRoleMeta`; mapeamento `PAPEL_PERMITIDO` fixo
-- Teste: caso 47 no `test:rls` (acesso admin)
+- `RolesGuard`/`@Roles()` mantidos como dupla cobertura nas rotas que já tinham
 
-**Passo 4.2 — RLS em HubLogistico**
-- Migration SQL: habilitar RLS + política pública de leitura (qualquer autenticado), escrita restrita a `app_fornecedor`
-- Teste: caso 48 no `test:rls`
+**Passo 4.2 — RLS em HubLogistico** ✅ concluído (commit `4e70485`)
+- Migration SQL: RLS habilitada + política única de leitura para `app_comprador`/`app_fornecedor`/`app_service` — catálogo público, **sem escrita via API** (não "restrita a app_fornecedor" — nenhum role de aplicação grava nela)
+- `test:rls` passou de 46 para 55 casos ao longo dos passos 4.1+4.2 (não há "caso 47"/"caso 48" isolados — foram 5 casos no passo 4.1 e 4 no passo 4.2, numerados 15a–15e e 16a–16d no arquivo)
 
-**Passo 4.3 — IntencaoCompra**
+**Passo 4.3 — IntencaoCompra** ← PRÓXIMO
 - Migration: tabela `IntencaoCompra` (comprador, produto, hub, quantidade, `vigenciaFim`, status enum: `ATIVA`/`EXPIRADA`/`CASADA`)
 - RLS: comprador vê apenas suas; `app_service` lê todas
 - CRUD comprador: criar/cancelar intenção
@@ -378,4 +379,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 23/11/2026 — Sessão de alinhamento completo*
+*Última atualização: 25/11/2026 — correção de status (passos 4.1/4.2 já concluídos antes da sessão de alinhamento de 23/11, não eram mais "próximo passo")*
