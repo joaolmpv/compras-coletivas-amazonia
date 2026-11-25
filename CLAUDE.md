@@ -1,220 +1,381 @@
-> **Leia `DEVELOPMENT.md` antes de qualquer tarefa** — é o roteiro de etapas,
-> critérios de aceite e regras do projeto. Este arquivo (`CLAUDE.md`) é o
-> briefing geral; `DEVELOPMENT.md` é o estado real e o que vem a seguir.
-
-# CLAUDE.md — Briefing de Desenvolvimento da Plataforma de Compras Coletivas
-
-Este documento é o ponto de partida para o Claude Code. Cole-o na raiz do repositório
-como `CLAUDE.md` (ele lê automaticamente) ou cole o conteúdo na primeira mensagem de
-cada sessão de desenvolvimento.
+# CLAUDE.md — Guia Completo para Claude Code
+> **Projeto:** Plataforma Full-Stack de Compras Coletivas B2B para a Amazônia  
+> **TCC2** — João de Lima Paiva, CC/UFJ, Orientador: Prof. Me. Thomaz F. S. Arnizant  
+> **Defesa:** Dezembro/2026 | **Repositório:** `joaolmpv/compras-coletivas-amazonia`  
+> **Prazo de entrega de código funcional:** 9 de dezembro de 2026
 
 ---
 
-## 1. Contexto do projeto
+## 1. CONTEXTO DO PROJETO
 
-TCC de Ciência da Computação (UFJ). Plataforma full-stack de compras coletivas B2B
-para mitigar o "Custo Norte" (barreiras logísticas amazônicas), com três pilares:
-otimização algorítmica de lotes, transparência financeira multi-ator auditável, e
-reputação meritocrática de fornecedores por análise de sentimento.
+Plataforma B2B para consolidação coletiva de compras de empreendedores da Amazônia Legal, com otimização de rotas de frete, banco de dados multi-ator auditável e reputação por análise de sentimento. O objetivo não é um produto em produção — é uma plataforma funcional com dados simulados e experimentos executados para defesa de TCC.
 
-**A implementação precisa provar 4 hipóteses experimentalmente (OE1–OE4 abaixo).
-Todo código deve ser escrito pensando em como vai gerar os dados que comprovam (ou
-refutam) cada critério — não é só "fazer funcionar".**
-
----
-
-## 2. Objetivos específicos — critérios de aceite exatos
-
-Copie estes critérios literalmente. São o que a banca vai cobrar.
-
-### OE1 — Otimização de lotes
-- Framework de duas etapas: **K-Means** (agrupamento) + **Algoritmo Genético MDVRP** (roteamento)
-- Implementado em **Python + DEAP**
-- Instâncias sintéticas de **10, 50 e 200 compradores**
-- Matrizes de custo com os **3 modais**: rodoviário, fluvial, aéreo (não só fluvial)
-- Inclui sazonalidade fluvial e faixas tarifárias do aéreo expresso
-- **Critério de sucesso: redução ≥15% no custo médio de frete por comprador vs. baseline greedy de limiar fixo**
-
-### OE2 — Banco de dados
-- PostgreSQL + **Prisma ORM**
-- Entidades: `COMPRADOR`, `FORNECEDOR`, `PRODUTO`, `LOTE`, `PEDIDO_LOTE`, `HUB_LOGISTICO`, `AVALIACAO`
-- **Row Level Security (RLS)** multi-ator ativado
-- Transações **ACID** no cálculo de rateio
-- **Critério de sucesso: tolerância zero a inconsistência em testes de integridade**
-
-### OE3 — Interface e transparência
-- **Next.js com SSR** (crítico: conexões lentas amazônicas)
-- O comprador deve conseguir **reproduzir manualmente o cálculo de rateio** a partir do que a tela mostra
-- **Critério de sucesso: teste de usabilidade com 3 empreendedores locais; ao menos 2 de 3 reproduzem o cálculo sem ajuda**
-
-### OE4 — Reputação
-- Sentimento via **Google Cloud Natural Language API**
-- Índice composto = sentimento + 4 métricas operacionais (taxa de entrega no prazo, índice de reclamações, volume histórico, tempo médio de resposta)
-- **Critério de sucesso: correlação de Pearson ≥0,6 entre índice e desempenho histórico objetivo em dados simulados**
+**Stack:**
+- Backend: NestJS (Node 20), TypeScript, Prisma ORM
+- Banco: PostgreSQL 16+ com RLS multi-ator
+- Frontend: Next.js 14 (App Router), SSR
+- OE1 (experimento): Python 3, DEAP, scikit-learn
+- Infra local: Docker Compose
 
 ---
 
-## 3. Stack (já justificada no Referencial Teórico — não trocar sem atualizar o TCC)
+## 2. REGRAS PERMANENTES (nunca violar)
 
-| Camada | Tecnologia |
-|---|---|
-| Frontend | Next.js 14+, React, TypeScript, Tailwind |
-| Backend | NestJS, TypeScript, Prisma ORM |
-| Microsserviço de otimização | Python, FastAPI, DEAP, scikit-learn (K-Means), NumPy/Pandas |
-| Banco de dados | PostgreSQL 15+ (RLS ativado) |
-| Fila de mensagens | RabbitMQ ou Celery (orquestrar chamadas ao microsserviço) |
-| Hosting | Vercel (frontend), Railway (backend + microsserviço), Supabase (Postgres) |
+1. **Nunca** `git push`, `git pr`, `git merge` sem pedido explícito — commits locais por padrão
+2. **Nunca** `prisma migrate reset`
+3. **Nunca** editar migration já aplicada — sempre nova migration
+4. **Parar ao fim de cada etapa** definida neste arquivo, mostrar testes, aguardar aprovação antes de continuar
+5. **Testes primeiro** — cobertura ≥70% por módulo antes de marcar etapa concluída
+6. **Mostrar SQL** antes de aplicar qualquer migration (mostrar conteúdo completo do arquivo)
+7. **Não assumir** — perguntar uma coisa por vez quando houver ambiguidade
+8. **Não cortar escopo** por prazo — sinalizar o risco e aguardar decisão
+9. **Não ajustar parâmetros** de experimento para bater critério artificialmente
+10. **Nunca registrar segredo** em arquivo versionado — usar `.env` (no .gitignore)
+11. **Nomes de entidade em português** no banco (conforme schema.prisma atual)
+12. **Schema no Prisma; RLS/trigger/CHECK/índice parcial em SQL nas migrations.** Rodar `npx prisma migrate diff --exit-code` ao fim de cada etapa — deve retornar 0
 
 ---
 
-## 4. Estrutura real do repositório
+## 3. ARQUITETURA DE BANCO — PAPÉIS E RLS
 
-A estrutura abaixo é a que **existe de fato** (substitui a proposta original de
-`apps/web`/`apps/api`/`packages/database` — esses nomes nunca existiram no
-projeto real; o scaffold já veio como `apps/frontend`/`apps/backend`, e o
-schema Prisma mora direto em `apps/backend/prisma`, sem pacote `packages/`
-separado — ver `ESTRUTURA.md` para a justificativa).
+### Roles PostgreSQL
+| Role | Tipo | Propósito |
+|------|------|-----------|
+| `app_backend` | NOINHERIT | Papel raiz — SET ROLE para outros |
+| `app_comprador` | — | Operações de comprador |
+| `app_fornecedor` | — | Operações de fornecedor |
+| `app_service` | — | Jobs internos (sem comprador_id/fornecedor_id) |
+| `app_definer` | — | Dono de funções SECURITY DEFINER |
+| `app_auth` | — | Fluxo de autenticação (transação independente) |
+| `app_admin` | NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT | Monitoramento administrativo com políticas explícitas |
 
-```
-/apps
-  /frontend     → Next.js (OE3)
-  /backend      → NestJS + Prisma (OE2, orquestração) — schema em apps/backend/prisma
-/services
-  /optimizer    → Python + DEAP + scikit-learn (OE1)
-docker-compose.yml
-CLAUDE.md
-DEVELOPMENT.md  → roteiro de etapas (ler antes de qualquer tarefa)
+### Variáveis de sessão
+- `SET LOCAL app.comprador_id = '<uuid>'`
+- `SET LOCAL app.fornecedor_id = '<uuid>'`
+
+### RlsInterceptor — comportamento
+- **Fail-closed**: rota sem `@DbRoleMeta` lança erro explícito — nunca assume papel padrão silencioso
+- 1 transação por requisição com `SET LOCAL ROLE` + variáveis de sessão
+- `@Roles()` + `RolesGuard` como dupla cobertura (camada HTTP)
+- `app_service: []` com comentário "uso exclusivo de jobs internos"
+
+### Mapeamento fixo no interceptor
+```typescript
+const PAPEL_PERMITIDO: Record<string, string> = {
+  COMPRADOR: 'app_comprador',
+  FORNECEDOR: 'app_fornecedor',
+  ADMIN: 'app_admin',
+};
 ```
 
-`packages/shared-types` ainda não existe — é planejado para quando o
-frontend (F1) precisar do contrato de tipos do backend, não antes.
+---
 
-### Ambiente local
+## 4. DECISÕES DE DESIGN (imutáveis — não reinterpretar)
 
-- **Banco**: container `tcc_postgres`, porta **5433**, banco `tcc_db`. O
-  `docker-compose.yml` do repositório **não é necessariamente** o que está
-  rodando — confirme com `docker ps` antes de assumir, e não rode
-  `docker compose up` sem alinhar isso (risco de conflito na porta 5433).
-- **Schema**: as 7 entidades centrais do OE2 já estão em português
-  (`Comprador`, `Fornecedor`, `Produto`, `Lote`, `PedidoLote`,
-  `HubLogistico`, `Avaliacao`), mais 5 de suporte (`Usuario`,
-  `SessaoRefreshToken`, `Pagamento`, `Repasse`, `LogAuditoria`).
-- **RLS**: aplicado e testado (`npm run test:rls` em `apps/backend`, 38
-  casos). Modelo de roles: `app_backend` (único usado em runtime,
-  `NOINHERIT`), `app_comprador`, `app_service`, `app_auth`, `app_definer`
-  — detalhes em `docs/design-backend.md` seção 12.
-- **E1 (migrations + RLS + roles) está concluída e mergeada em `dev`.**
-  Próxima etapa: E2 (identidade/autenticação) — ver `DEVELOPMENT.md` seção 4.
+### D-A — Limiar adaptativo (12/11/2026)
+O limiar de fechamento de lote é variável de decisão do AG por segmento (rota × região × categoria de produto), respeitando limites do fornecedor e janelas sazonais. Políticas fixas continuam como baseline de comparação.
+
+### D-B — Formação de lote por casamento (12/11/2026)
+- Comprador registra `IntencaoCompra`
+- Fornecedor declara `DisponibilidadeFornecedor` (por produto × hub, 1 vigente por vez, histórico por `vigenciaFim`)
+- Job de casamento (E5) cria lote como `CANDIDATO`
+- Fornecedor confirma → lote passa a `ABERTO`
+
+### D-C — Unidades comerciais (23/11/2026)
+- `Produto` tem: `unidadeComercial` (texto), `pesoPorUnidadeKg` (Decimal, NOT NULL, CHECK > 0), `volumePorUnidadeM3` (Decimal, NOT NULL, CHECK > 0), `precoPorUnidade` (renomeado de `unitPrice`)
+- `DisponibilidadeFornecedor`: `quantidadeMinima`/`quantidadeMaxima` (contagem em unidade comercial, renomeados de `quantidadeMinimaM3`/`quantidadeMaximaM3`)
+- `PedidoLote.quantidade` (renomeado de `volumeM3`)
+- **Valor em m³ sempre calculado, nunca armazenado**
+
+### D-D — Avaliação verificada (23/11/2026)
+- `Avaliacao` tem `pedidoLoteId` único (FK → `PedidoLote`)
+- Trigger `fn_avaliacao_requer_entregue` (BEFORE INSERT OR UPDATE, `search_path = public, pg_temp`): avaliação só permitida com lote `ENTREGUE` ou `FORNECEDOR_NAO_DESPACHOU`
+- Enum `MotivoCancelamento`: `FORNECEDOR_NAO_DESPACHOU`, `DEMANDA_INSUFICIENTE`, `EXPIRACAO_SEM_CONFIRMACAO`, `ADMIN_OVERRIDE`
+- Apenas `FORNECEDOR_NAO_DESPACHOU` libera avaliação
+
+### D-E — app_admin (23/11/2026)
+- Perfil: `NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`, com políticas explícitas (sem BYPASSRLS)
+- Escopo inicial: SELECT em `Lote` e `PedidoLote`; UPDATE por coluna (`status`, `motivoCancelamento`) em `Lote`
 
 ---
 
-## 5. Ordem de implementação (mapeada ao Cronograma do TCC)
+## 5. ESTADO DE IMPLEMENTAÇÃO
 
-1. **Setup**: monorepo, Docker, variáveis de ambiente, CI básico
-2. **OE2 primeiro**: schema Prisma completo com RLS, seeds de teste
-3. **OE1**: microsserviço de otimização isolado, testável via `curl`/Postman antes de integrar
-4. **Backend NestJS**: endpoints REST que consomem o microsserviço via fila
-5. **OE3**: frontend consumindo os endpoints, com a tela de breakdown de rateio como prioridade #1 (é o que será testado com usuários)
-6. **OE4**: módulo de reputação (pode rodar em paralelo ao frontend)
-7. **Testes e validação**: escrever testes ao longo do processo, não só no fim — mas reservar tempo explícito para o teste de usabilidade com 3 pessoas
+### ✅ E1 — Migrations, RLS, roles (branch: `main` / `dev`)
+- 7 entidades centrais + 5 de suporte; nomes em português
+- 6 roles criados (ver seção 3)
+- `fn_breakdown_lote` (SECURITY DEFINER, dono `app_definer`, fail-closed, restrita a participante do lote)
+- GRANT por coluna: `PedidoLote.costShare`, `Avaliacao.sentimentScore`
+- `LogAuditoria` append-only (REVOKE + trigger bloqueando UPDATE/DELETE/TRUNCATE)
+- `npm run test:rls`: **46 casos passando**
 
-**Peça ao Claude Code para não pular a etapa 2** — schema errado quebra tudo depois.
+### ✅ E2 — Autenticação (branch: `feature/be-e2-auth`, push de backup feito)
+- `Usuario` (argon2id, papel COMPRADOR/FORNECEDOR/ADMIN) + `SessaoRefreshToken`
+- JWT 15min + refresh 7d com rotação e detecção de reutilização (revoga família inteira)
+- 39 unit + 11 e2e | cobertura: auth 86,76%, common 88,75%
+
+### ✅ E3 — Catálogo (branch: `feature/be-e3-catalogo`, push de backup feito)
+- CRUD `Produto`/`Fornecedor`/`HubLogistico`, DTOs Zod, paginação cursor
+- Role `app_fornecedor` criado + `app.fornecedor_id` em sessão
+- `DisponibilidadeFornecedor`: `@@unique` parcial `WHERE "vigenciaFim" IS NULL`, FK composta `(produtoId, fornecedorId)`
+- 112 unit + 40 e2e | cobertura catálogo ~92%
+
+### 🔄 E4 — Lotes, intenção, adesão, rateio, pagamento (branch: `feature/be-e4-lotes`)
+**Concluído parcialmente:**
+- ✅ `Avaliacao` verificada (pedidoLoteId único, trigger, MotivoCancelamento enum)
+- ✅ Correção FK composta `DisponibilidadeFornecedor` no schema.prisma
+- ✅ Campos unidades comerciais + renomeações em `Produto`, `PedidoLote`, `DisponibilidadeFornecedor`
+- ✅ `migrate diff --exit-code = 0` confirmado
+
+**Ainda pendente na E4:**
+1. Proposta 2/3: RlsInterceptor fail-closed + `app_admin` (migration SQL + código TS)
+2. Proposta 3/3: RLS em `HubLogistico` + caso 47 no test:rls
+3. `IntencaoCompra`, estado `CANDIDATO`, confirmação do fornecedor
+4. Adesão de comprador ao lote
+5. Rateio proporcional (integrar `fn_breakdown_lote`)
+6. `Pagamento` + `Repasse`
+7. Cobertura ≥70% nos novos módulos
 
 ---
 
-## 6. Contrato de API mínimo (ponto de partida para o Claude Code refinar)
+## 6. OBJETIVOS ESPECÍFICOS — CRITÉRIOS DE VERIFICAÇÃO
 
+| OE | O que implementar | Critério de sucesso |
+|----|-------------------|---------------------|
+| **OE1** | K-Means + AG variante MDVRP (Python/DEAP) | Redução ≥15% frete médio vs. greedy calibrado em instâncias 10/50/200 compradores |
+| **OE2** | PostgreSQL + Prisma + RLS multi-ator | Tolerância zero a inconsistência de rateio; test:rls todos passando |
+| **OE3** | Next.js SSR + breakdown de rateio reproduzível | 2 de 3 usuários reproduzem sem ajuda |
+| **OE4** | Google NL API + 4 métricas operacionais | Correlação de Pearson ≥0,6 |
+
+---
+
+## 7. ROADMAP COMPLETO — ATÉ 9 DE DEZEMBRO DE 2026
+
+> **Convenção:** cada etapa termina com testes passando + `migrate diff --exit-code = 0` antes de continuar.
+
+### SEMANA 1: 24–29 nov (Backend crítico)
+
+**E4 — continuação** (branch: `feature/be-e4-lotes`)
+
+**Passo 4.1 — RlsInterceptor fail-closed + app_admin** ← PRÓXIMO
+- Migration SQL: criar `app_admin`, políticas SELECT em `Lote`/`PedidoLote`, UPDATE por coluna em `Lote`
+- TS: `RlsInterceptor` lança erro se rota sem `@DbRoleMeta`; mapeamento `PAPEL_PERMITIDO` fixo
+- Teste: caso 47 no `test:rls` (acesso admin)
+
+**Passo 4.2 — RLS em HubLogistico**
+- Migration SQL: habilitar RLS + política pública de leitura (qualquer autenticado), escrita restrita a `app_fornecedor`
+- Teste: caso 48 no `test:rls`
+
+**Passo 4.3 — IntencaoCompra**
+- Migration: tabela `IntencaoCompra` (comprador, produto, hub, quantidade, `vigenciaFim`, status enum: `ATIVA`/`EXPIRADA`/`CASADA`)
+- RLS: comprador vê apenas suas; `app_service` lê todas
+- CRUD comprador: criar/cancelar intenção
+- Testes unitários + e2e
+
+**Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor**
+- Status de `Lote`: `CANDIDATO` → confirmação do fornecedor → `ABERTO`
+- Endpoint: `POST /lotes/:id/confirmar` (fornecedor dono da disponibilidade)
+- Trigger: validar que fornecedor confirma apenas lotes do seu produto/hub
+- Testes
+
+**Passo 4.5 — Adesão e rateio**
+- `PedidoLote`: criar adesão do comprador a lote `ABERTO`
+- Integrar `fn_breakdown_lote`: cálculo de `costShare` proporcional a `quantidade`
+- Endpoint: `GET /lotes/:id/breakdown` (acessível a participante + admin)
+- Testes de rateio com múltiplos compradores + verificação de soma = total
+
+**Passo 4.6 — Pagamento e Repasse**
+- Entidades `Pagamento` (comprador → plataforma) e `Repasse` (plataforma → fornecedor)
+- RLS: comprador vê apenas seus pagamentos; fornecedor vê apenas seus repasses; admin vê ambos
+- Status flow: `PENDENTE` → `CONFIRMADO` → `REPASSADO`
+- Testes
+
+**Passo 4.7 — Commit + migrate diff**
+- `npx prisma migrate diff --exit-code` deve retornar 0
+- Commit local: `feat(be): E4 completo — lotes, intenção, adesão, rateio, pagamento`
+
+---
+
+### SEMANA 2: 30 nov–4 dez (OE1 v4 + E5 + Frontend início)
+
+**OE1 v4** (worktree: `../tcc-oe1`, branch: `feature/oe1-v4`)
+
+> **IMPORTANTE**: Não ajustar parâmetros para forçar resultado. Registrar resultado honesto, incluindo se critério ≥15% não for atingido.
+
+**Passo OE1.1 — Limiar adaptativo (D-A)**
+- Em `PARAMETROS.md`: definir segmentos (rota × região × categoria), encoding do limiar como gene do AG
+- Implementar cromossomo expandido: [rota_genes, limiar_por_segmento]
+- Manter `m=2`, NSGA-II, 30 instâncias pareadas
+
+**Passo OE1.2 — Análise estatística completa**
+- IC 95% (bootstrap ou t-Student) para cada n e configuração
+- Teste de Wilcoxon (AG vs. greedy) para significância estatística
+- Fronteira de Pareto (custo × tempo de espera)
+- Análise de ablação: K-Means+AG vs. AG-direto vs. greedy_volume vs. greedy_temporal vs. sem_consolidação
+- Análise de sensibilidade: variação de parâmetros-chave (população, gerações, Pc, Pm)
+- Registrar tudo em `resultados/v4/`
+
+**E5 — Job de casamento** (branch: `feature/be-e5-matching`)
+- Serviço que cruza `IntencaoCompra` ativas × `DisponibilidadeFornecedor` vigentes
+- Cria `Lote` como `CANDIDATO` quando casamento encontrado
+- Executado como cron job (a cada hora ou manualmente para demo)
+- Testes de casamento com cenários: perfeito, parcial, sem match
+
+**F1 — Frontend: autenticação e catálogo** (branch: `feature/fe-f1-auth-catalogo`)
+- Next.js 14 App Router, SSR
+- Páginas: login, registro, catálogo de produtos com paginação
+- Integração com API (JWT httpOnly cookie)
+- Componentes: form de login, listagem de produtos, card de produto
+
+---
+
+### SEMANA 3: 5–9 dez (Frontend crítico + OE4 + polimento)
+
+**F2 — Frontend: lotes e adesão** (branch: `feature/fe-f2-lotes`)
+- Dashboard comprador: intenções ativas, lotes disponíveis, histórico de pedidos
+- Dashboard fornecedor: disponibilidades, lotes candidatos (confirmação), repasses
+- **Breakdown de rateio visível e reproduzível** (critério OE3: 2/3 usuários sem ajuda)
+- Interface de adesão ao lote
+
+**F3 — Frontend: reputação** (branch: `feature/fe-f3-reputacao`)
+- Avaliação pós-entrega (UI de formulário com estrelas + texto)
+- Perfil de fornecedor com índice de reputação composto
+- Histórico de avaliações públicas
+
+**OE4 — Reputação** (branch: `feature/be-oe4-reputacao`)
+- Integração Google Cloud NL API (análise de sentimento de texto de avaliação)
+- 4 métricas operacionais do banco: taxa de entrega no prazo, índice de cancelamento, pontualidade de despacho, fidelidade de quantidade
+- Índice composto: `score = 0.4 * sentimento + 0.6 * media_metricas`
+- Dados simulados de fornecedores (mínimo 20 avaliações por fornecedor)
+- Calcular correlação de Pearson entre índice e desempenho histórico
+- Critério: Pearson ≥ 0,6
+
+**D1 — Deploy no Supabase** (branch: `feature/d1-deploy`)
+- Projeto Supabase (não o projeto de testes da E1 — novo projeto)
+- Variáveis de ambiente no `.env` (nunca no git)
+- Migrations aplicadas no Supabase
+- Smoke test de autenticação e catálogo no ambiente de produção
+
+**E6 — Auditoria** (branch: `feature/be-e6-auditoria`)
+- Hash encadeado em `LogAuditoria` (calculado por `app_service` no INSERT)
+- Endpoint de verificação de integridade (admin)
+
+**E7 — SSE + Rate limiting** (branch: `feature/be-e7-sse`)
+- SSE para notificação de mudança de status do lote (comprador/fornecedor)
+- Rate limiting por IP e por usuário nas rotas públicas
+
+---
+
+## 8. CONVENÇÕES DE CÓDIGO
+
+### Branches
 ```
-POST   /lotes                     → cria lote
-POST   /lotes/:id/aderir          → comprador adere
-GET    /lotes/:id/breakdown       → retorna cálculo de rateio auditável
-POST   /lotes/:id/fechar          → dispara otimização (fila → microsserviço)
-GET    /fornecedores/:id/reputacao → índice composto + componentes
-POST   /avaliacoes                → nova avaliação (dispara análise de sentimento)
-
-# Microsserviço (chamado pela fila, não exposto ao frontend)
-POST   /optimize                  → recebe compradores + matriz de custo, retorna lotes otimizados
+feature/be-<etapa>-<descricao>   # backend
+feature/fe-<etapa>-<descricao>   # frontend
+feature/oe1-<versao>             # experimentos OE1
+feature/be-oe4-<descricao>       # OE4
+feature/d1-<descricao>           # deploy
 ```
 
-O endpoint `/breakdown` é o mais importante do projeto inteiro — é ele que prova
-o OE3 (auditabilidade). Peça ao Claude Code para retornar o cálculo passo a passo
-em JSON, não só o resultado final, para a interface conseguir exibir a conta aberta.
+### Commits
+```
+feat(be): <descrição>
+feat(fe): <descrição>
+fix(be): <descrição>
+test(be): <descrição>
+chore: <descrição>
+```
+Incluir ao final de cada commit:
+```
+Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CkbnRSP5i5fdmNEuwBG4RE
+```
+
+### Estrutura de pastas
+```
+apps/
+  backend/          # NestJS
+    src/
+      auth/         # E2
+      catalogo/     # E3
+      lotes/        # E4
+      casamento/    # E5
+      auditoria/    # E6
+      reputacao/    # OE4
+    prisma/
+      schema.prisma
+      migrations/
+    test/
+      rls/          # test:rls (casos numerados)
+  frontend/         # Next.js (F1-F3)
+services/           # docker-compose
+docs/
+  decisions/        # D-A.md, D-B.md, D-C.md, D-D.md, D-E.md
+  ACRESCIMOS_TCC2.tex
+  PARAMETROS.md     # OE1 v4
+```
 
 ---
 
-## 7. Instruções diretas para o Claude Code
+## 9. TESTES OBRIGATÓRIOS POR ETAPA
 
-Cole isto como primeira tarefa:
+### test:rls (arquivo: `apps/backend/test/rls/`)
+- Casos 1–46: ✅ passando (E1-E3)
+- Caso 47: app_admin — acesso SELECT em Lote/PedidoLote (E4 passo 4.1)
+- Caso 48: HubLogistico — leitura pública, escrita restrita (E4 passo 4.2)
+- Casos 49+: conforme entidades novas (E4 passos 4.3–4.6, E5)
 
-> Leia o CLAUDE.md deste repositório. Antes de escrever qualquer código, monte o
-> Docker Compose com PostgreSQL, e crie o schema Prisma completo das 7 entidades
-> listadas na seção 5 do OE2, com RLS. Depois disso, pare e me mostre o schema antes
-> de continuar para o próximo passo.
-
-Isso evita que ele avance rápido demais sem você validar as decisões de schema, que
-são a base de tudo.
-
-### 7.1 Política de Git (regra permanente)
-
-Nunca faça push, abra PR ou mergeie sem pedido explícito; commits locais por
-padrão.
-
----
-
-## 8. ⚠️ O que precisa mudar no texto do TCC — leia antes de começar
-
-Duas coisas no `projeto_ATUALIZADO.tex` vão ficar **desatualizadas ou incorretas**
-assim que você começar a desenvolver com Claude Code. Resolva isso agora ou na
-próxima revisão com o orientador:
-
-### 8.1 — Declaração de uso de IA (Portaria CNPq) — **precisa mudar**
-
-O texto atual (Seção "Declaração de Conformidade", Metodologia) diz:
-
-> "...foi utilizado o modelo Claude (Anthropic) para **auxílio na revisão gramatical
-> e coesão textual de seções selecionadas**."
-
-Isso deixa de ser verdade no momento em que você usa Claude Code para **escrever
-código de produção** (backend, frontend, microsserviço, schema). Revisão gramatical
-e desenvolvimento de software são usos completamente diferentes, e a Portaria CNPq
-exige que a declaração reflita o uso real, não um uso genérico.
-
-**Sugestão de texto atualizado** (para você levar ao orientador):
-
-> "Em conformidade com a Portaria CNPq nº 2.664/2026, declara-se que ferramentas de
-> inteligência artificial generativa foram utilizadas no processo de elaboração deste
-> trabalho em duas frentes distintas: (a) suporte à escrita acadêmica, revisão
-> gramatical, coesão textual e estruturação bibliográfica do documento escrito; e
-> (b) assistência ao desenvolvimento de software, incluindo geração e revisão de
-> código-fonte, modelagem de banco de dados e depuração, sob supervisão e validação
-> técnica constantes do autor. Especificamente, foi utilizado o modelo Claude
-> (Anthropic), nas interfaces de chat e Claude Code. Todo o conteúdo intelectual —
-> incluindo argumento, análise crítica, decisões arquiteturais, escolhas
-> metodológicas e conclusões — é de responsabilidade exclusiva do autor, com
-> supervisão do orientador Prof. Me. Thomaz Felipe Soares Arnizant."
-
-Isso é mais defensável na banca do que deixar a declaração antiga, que ficaria
-factualmente incompleta assim que o código começar a existir.
-
-### 8.2 — Cronograma — confira a data de início
-
-O Cronograma (Capítulo 3) prevê:
-- Ago/2026: preparação de ambiente + modelagem do schema
-- Set/2026: módulo de otimização
-
-Hoje é 21/set/2026. Se a preparação de ambiente (Ago) ainda não foi feita, ela está
-absorvida dentro do que vamos começar agora — o que empurra o restante das fases em
-~3–4 semanas. Não é um problema grave, mas **avise o orientador** que o cronograma
-real pode deslizar um pouco em relação ao datado no TCC2, e ajuste as datas na
-próxima revisão do documento em vez de deixar desalinhado até a defesa.
+### Cobertura mínima
+| Módulo | Mínimo |
+|--------|--------|
+| auth | 70% (atual: 86%) |
+| common | 70% (atual: 88%) |
+| catálogo | 70% (atual: 92%) |
+| lotes (E4) | 70% |
+| casamento (E5) | 70% |
+| reputacao (OE4) | 70% |
 
 ---
 
-## 9. Checklist antes de abrir o Claude Code
+## 10. LACUNAS CONHECIDAS (não bloqueiam — resolver nas etapas indicadas)
 
-- [ ] Repositório Git criado (mesmo que vazio)
-- [ ] Conta Supabase, Railway e Vercel criadas (mesmo que só o free tier)
-- [ ] Chave da Google Cloud Natural Language API obtida (OE4 depende dela)
-- [ ] Este `CLAUDE.md` colado na raiz do projeto
-- [ ] Declaração de IA do TCC atualizada (seção 8.1 acima) — combine com o orientador
-- [ ] Ciente do possível deslize de cronograma (seção 8.2)
+| Lacuna | Etapa |
+|--------|-------|
+| Hash encadeado em LogAuditoria (quem calcula?) | E6 |
+| `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
+| HubLogistico sem RLS (catálogo público sem política) | E4 passo 4.2 |
+| Acréscimos ao TCC: resultados v4, concorrência E4, usabilidade OE3, Pearson OE4 | Preencher após experimentos |
+
+---
+
+## 11. SINAIS DE PARADA — AGUARDAR APROVAÇÃO
+
+Parar e mostrar ao João antes de continuar quando:
+- Fim de qualquer etapa numerada (E4.1 até E7, F1-F3, OE4, D1)
+- `migrate diff --exit-code` ≠ 0
+- Critério de OE1 não atingido (não ajustar — reportar e aguardar)
+- Qualquer decisão de schema que não esteja coberta por D-A a D-E acima
+- Cobertura de testes < 70% em qualquer módulo novo
+
+---
+
+## 12. COMANDOS ÚTEIS
+
+```bash
+# Backend
+cd apps/backend
+npm run test:rls              # casos RLS
+npm run test:cov              # cobertura
+npx prisma migrate diff --exit-code  # deve retornar 0 ao fim de cada etapa
+
+# Docker
+docker compose -f services/docker-compose.yml up -d   # sobe Postgres local
+
+# OE1
+cd ../tcc-oe1
+python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
+```
+
+---
+
+*Última atualização: 23/11/2026 — Sessão de alinhamento completo*
