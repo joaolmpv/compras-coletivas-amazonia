@@ -20,7 +20,7 @@
 
 | Etapa | Branch | Situação |
 |-------|--------|----------|
-| E4 — Lotes, intenção, adesão, rateio, pagamento | `feature/be-e4-lotes` | parcialmente feito — ver detalhes abaixo |
+| E4 — Lotes, intenção, adesão, rateio, pagamento | `feature/be-e4-lotes` | ✅ concluída (26/11/2026) |
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -38,7 +38,9 @@
 - ✅ Estado `CANDIDATO` e confirmação/recusa do fornecedor (commit `b531f77`) — `test:rls` 58 → 64 casos
 - ✅ Adesão do comprador + rateio proporcional (commit `8fcedb5`) — `test:rls` 64 → 67 casos
 - ✅ RLS + leitura em `Pagamento`/`Repasse`, escopo reduzido (commit `90f8bd0`) — `test:rls` 67 → 73 casos
-- ⏳ Commit final + `migrate diff` (passo 4.7) ← **PRÓXIMO**
+- ✅ Checkpoint final (passo 4.7): `migrate diff --exit-code = 0`, 176 unit + 75 e2e + 73 test:rls, lint limpo, cobertura `lotes` 93,96%
+
+**E4 encerrada.** Próxima etapa: OE1 v4 / E5 (job de casamento) — aguardando aprovação explícita antes de começar.
 
 ---
 
@@ -86,8 +88,9 @@
 4. `GET /lotes/:id/pagamento` (comprador), `GET /lotes/:id/repasse` (fornecedor), `GET /admin/lotes/:id/pagamento` + `/repasse` (admin)
 5. Testes: unit (176 total, `lotes` 93,96%) + e2e (75 total) + test:rls (20a-20f, 67 → 73 total)
 
-#### Passo 4.7 — Commit + migrate diff ← PRÓXIMO
-- `migrate diff --exit-code = 0`
+#### Passo 4.7 — Commit + migrate diff ✅ concluído
+- `migrate diff --exit-code = 0` confirmado
+- 176 unit + 75 e2e + 73 test:rls passando, lint limpo
 - Commit: `feat(be): E4 completo — lotes, intenção, adesão, rateio, pagamento`
 - **PARAR e aguardar aprovação**
 
@@ -234,4 +237,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 26/11/2026 — passo 4.6 (RLS/leitura em Pagamento/Repasse, escopo reduzido) concluído; decisões do escrow completo resolvidas (ver CLAUDE.md seção 10); passo 4.7 (commit final + migrate diff) é o próximo*
+*Última atualização: 26/11/2026 — E4 encerrada (passo 4.7, checkpoint final). Próxima etapa: OE1 v4 / E5 (job de casamento), aguardando aprovação explícita antes de começar*

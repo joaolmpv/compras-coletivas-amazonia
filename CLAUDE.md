@@ -120,8 +120,8 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - `DisponibilidadeFornecedor`: `@@unique` parcial `WHERE "vigenciaFim" IS NULL`, FK composta `(produtoId, fornecedorId)`
 - 112 unit + 40 e2e | cobertura catálogo ~92%
 
-### 🔄 E4 — Lotes, intenção, adesão, rateio, pagamento (branch: `feature/be-e4-lotes`)
-**Concluído (corrigido em 25/11/2026 — a revisão anterior listava os itens 5 e 6 abaixo como pendentes; já estavam commitados):**
+### ✅ E4 — Lotes, intenção, adesão, rateio, pagamento (branch: `feature/be-e4-lotes`)
+**Concluído (fechado em 26/11/2026, passo 4.7 — ver roadmap seção 7 para detalhe de cada passo):**
 - ✅ `Avaliacao` verificada (pedidoLoteId único, trigger, MotivoCancelamento enum)
 - ✅ Correção FK composta `DisponibilidadeFornecedor` no schema.prisma
 - ✅ Campos unidades comerciais + renomeações em `Produto`, `PedidoLote`, `DisponibilidadeFornecedor`
@@ -133,10 +133,10 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - ✅ Adesão do comprador (`PedidoLote`) + rateio proporcional via `fn_breakdown_lote` (commit `8fcedb5`)
 - ✅ RLS + leitura em `Pagamento`/`Repasse` — escopo reduzido, ver seção 10 (commit `90f8bd0`)
 - ✅ `npm run test:rls`: **73/73 casos passando**
+- ✅ Cobertura ≥70% nos novos módulos (`lotes` 93,96%)
+- ✅ Checkpoint final (passo 4.7): `migrate diff --exit-code = 0`, 176 unit + 75 e2e + 73 test:rls passando
 
-**Ainda pendente na E4:**
-1. Cobertura ≥70% nos novos módulos (já ok: `lotes` 93,96%)
-2. Commit final + `migrate diff --exit-code = 0` (passo 4.7) ← **PRÓXIMO**
+**E4 encerrada.** Próxima etapa: OE1 v4 / E5 (job de casamento) — ver roadmap seção 7, semana 2.
 
 ---
 
@@ -201,9 +201,10 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - `GET /lotes/:id/pagamento` (comprador), `GET /lotes/:id/repasse` (fornecedor), `GET /admin/lotes/:id/pagamento` e `/repasse` (admin)
 - `test:rls`: 67 → 73 casos (20a–20f)
 
-**Passo 4.7 — Commit + migrate diff** ← PRÓXIMO
-- `npx prisma migrate diff --exit-code` deve retornar 0
-- Commit local: `feat(be): E4 completo — lotes, intenção, adesão, rateio, pagamento`
+**Passo 4.7 — Commit + migrate diff** ✅ concluído (commit `feat(be): E4 completo`)
+- `npx prisma migrate diff --exit-code` = 0 confirmado
+- 176 unit + 75 e2e + 73 test:rls passando, lint limpo, cobertura `lotes` 93,96%
+- E4 encerrada — próxima etapa é OE1 v4 / E5 (semana 2 do roadmap)
 
 ---
 
@@ -331,10 +332,15 @@ docs/
 ## 9. TESTES OBRIGATÓRIOS POR ETAPA
 
 ### test:rls (arquivo: `apps/backend/test/rls/`)
-- Casos 1–46: ✅ passando (E1-E3)
-- Caso 47: app_admin — acesso SELECT em Lote/PedidoLote (E4 passo 4.1)
-- Caso 48: HubLogistico — leitura pública, escrita restrita (E4 passo 4.2)
-- Casos 49+: conforme entidades novas (E4 passos 4.3–4.6, E5)
+- Casos 1–14: ✅ passando (E1-E3)
+- Casos 15a–15e: `app_admin` (E4 passo 4.1)
+- Casos 16a–16d: `HubLogistico` (E4 passo 4.2)
+- Casos 17a–17c: `IntencaoCompra` (E4 passo 4.3)
+- Casos 18a–18e + 11c: `Lote` CANDIDATO/confirmação (E4 passo 4.4)
+- Casos 19a–19c: adesão/rateio (E4 passo 4.5)
+- Casos 20a–20f: `Pagamento`/`Repasse` (E4 passo 4.6)
+- Total atual: **73/73 passando** (`rls-isolation.sql`) + todos os casos de `rls-app-backend.sql`
+- Próximos casos: conforme entidades novas da E5
 
 ### Cobertura mínima
 | Módulo | Mínimo |
@@ -391,4 +397,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 26/11/2026 — passo 4.6 (RLS/leitura em Pagamento/Repasse, escopo reduzido) concluído; as 2 decisões de produto do escrow completo foram resolvidas (seção 10), desbloqueando a E5; passo 4.7 (commit final + migrate diff) é o próximo*
+*Última atualização: 26/11/2026 — E4 encerrada (passo 4.7, checkpoint final). Próxima etapa: OE1 v4 / E5 (job de casamento), aguardando aprovação explícita antes de começar*
