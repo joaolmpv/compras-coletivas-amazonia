@@ -131,11 +131,12 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - ✅ `IntencaoCompra` — módulo `src/lotes/`, RLS (comprador próprias + app_service todas), "cancelar" é DELETE físico (commit `0149854`)
 - ✅ Estado `CANDIDATO` em `Lote` + confirmação/recusa do fornecedor (commit `b531f77`)
 - ✅ Adesão do comprador (`PedidoLote`) + rateio proporcional via `fn_breakdown_lote` (commit `8fcedb5`)
-- ✅ `npm run test:rls`: **67/67 casos passando**
+- ✅ RLS + leitura em `Pagamento`/`Repasse` — escopo reduzido, ver seção 10 (commit `90f8bd0`)
+- ✅ `npm run test:rls`: **73/73 casos passando**
 
 **Ainda pendente na E4:**
-1. `Pagamento` + `Repasse` ← **PRÓXIMO**
-2. Cobertura ≥70% nos novos módulos (já ok: `lotes` 93,1%)
+1. Cobertura ≥70% nos novos módulos (já ok: `lotes` 93,96%)
+2. Commit final + `migrate diff --exit-code = 0` (passo 4.7) ← **PRÓXIMO**
 
 ---
 
@@ -192,13 +193,15 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - `ErrorCode` ganhou `LOTE_JA_FECHADO` (409) e `COMPRADOR_JA_ADERIU` (409)
 - `test:rls`: 64 → 67 casos (19a–19c); caso 4c atualizado para o novo cálculo ao vivo de `cost_share`
 
-**Passo 4.6 — Pagamento e Repasse** ← PRÓXIMO
-- Entidades `Pagamento` (comprador → plataforma) e `Repasse` (plataforma → fornecedor)
-- RLS: comprador vê apenas seus pagamentos; fornecedor vê apenas seus repasses; admin vê ambos
-- Status flow: `PENDENTE` → `CONFIRMADO` → `REPASSADO`
-- Testes
+**Passo 4.6 — Pagamento e Repasse** ✅ concluído, escopo reduzido (commit `90f8bd0`, decisão de 26/11/2026)
+- Entidades `Pagamento`/`Repasse` já existiam desde a E1 sem RLS — este passo só habilitou `ENABLE`/`FORCE ROW LEVEL SECURITY` + leitura; **criação real de `Pagamento`/`Repasse` fica para a E5**, junto com os estados `FECHADO`/`DESPACHADO`/`ENTREGUE` de `Lote` (não existem ainda — ver seção 10 para as 2 decisões de produto que desbloqueiam isso)
+- `Repasse`: `fornecedorId` já denormalizado → política direta `app_fornecedor`
+- `Pagamento`: sem `compradorId` direto → função `SECURITY DEFINER` fail-closed `fn_pagamento_comprador` (mesmo padrão de `fn_breakdown_lote`), sem GRANT de tabela pro `app_comprador`
+- `app_admin` ganhou SELECT (USING true) nas duas
+- `GET /lotes/:id/pagamento` (comprador), `GET /lotes/:id/repasse` (fornecedor), `GET /admin/lotes/:id/pagamento` e `/repasse` (admin)
+- `test:rls`: 67 → 73 casos (20a–20f)
 
-**Passo 4.7 — Commit + migrate diff**
+**Passo 4.7 — Commit + migrate diff** ← PRÓXIMO
 - `npx prisma migrate diff --exit-code` deve retornar 0
 - Commit local: `feat(be): E4 completo — lotes, intenção, adesão, rateio, pagamento`
 
@@ -353,6 +356,7 @@ docs/
 | `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
 | `Lote.totalQuantidade` nunca mantido (nenhum trigger/serviço atualiza o agregado) nem checado contra `HubLogistico.capacityM3` — decisão explícita de 26/11/2026 (passo 4.5): adiado porque o job de casamento (E5) já precisa cruzar volume com capacidade pra formar o lote | E5 |
 | Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda | E5 (casamento) / E7 (SSE) |
+| Escrow completo (`Lote` ganhar `FECHADO`/`DESPACHADO`/`ENTREGUE` no trigger de transição; `Pagamento`/`Repasse` criados de verdade) — passo 4.6 ficou só com RLS/leitura nas tabelas já existentes. **Decisões de produto resolvidas em 26/11/2026, desbloqueando a implementação:** (1) lote `FECHADO` é transição irreversível — não pode ser cancelado (só `ABERTO` pode); (2) `Pagamento` nasce na **adesão** (não no despacho), já em `RETIDO` — comprador pré-paga ao aderir, não depois do fechamento/despacho | E5 |
 | Acréscimos ao TCC: resultados v4, concorrência E4, usabilidade OE3, Pearson OE4 | Preencher após experimentos |
 
 ---
@@ -387,4 +391,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 26/11/2026 — passo 4.5 (adesão e rateio) concluído, passo 4.6 (pagamento e repasse) é o próximo*
+*Última atualização: 26/11/2026 — passo 4.6 (RLS/leitura em Pagamento/Repasse, escopo reduzido) concluído; as 2 decisões de produto do escrow completo foram resolvidas (seção 10), desbloqueando a E5; passo 4.7 (commit final + migrate diff) é o próximo*

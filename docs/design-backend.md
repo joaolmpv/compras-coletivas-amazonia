@@ -581,6 +581,12 @@ um lote `FECHADO` (já com rateio calculado) ainda é permitido aqui; só não �
 permitido depois de `DESPACHADO`. Se a regra de negócio real do TCC for
 diferente (ex.: não cancelar depois de fechado), a tabela acima muda.
 
+✅ **Resolvido em 26/11/2026** (CLAUDE.md seção 10): `FECHADO` é transição
+irreversível — **não** pode ser cancelado (só `ABERTO` pode, via
+`POST /lotes/:id/cancelar`). A tabela acima (linha `ABERTO ou FECHADO →
+CANCELADO`) precisa ser corrigida para `ABERTO → CANCELADO` quando essa
+transição for implementada (E5).
+
 ### 5.2 Pagamento por `PedidoLote`, estado agregado no `Lote`, `Repasse` por `Lote` (decisão aprovada #8 🔶)
 
 "Escrow simulado: gateway fake, fluxo real" = o dinheiro não se move de
@@ -653,6 +659,17 @@ parâmetro de configuração a decidir, não um número que eu deveria inventar
 aqui; (b) o modelo assume que o comprador paga DEPOIS do despacho, não na
 adesão — se a regra de negócio real for "paga na hora de aderir", a máquina
 de estados muda (o `Pagamento` nasceria em `ABERTO`, não em `FECHADO`).
+
+✅ **(b) resolvido em 26/11/2026** (CLAUDE.md seção 10): `Pagamento` nasce
+na **adesão** (`ABERTO`, não `FECHADO`), já em `RETIDO` — pré-pago, não
+`PENDENTE`. O diagrama de estados acima (`[*] --> PENDENTE: Lote
+despachado`) e a tabela 5.1 (`FECHADO → DESPACHADO: ... cria um Pagamento
+(PENDENTE) por PedidoLote`) ficam desatualizados — a implementação real
+(E5) cria `Pagamento` direto em `RETIDO` no momento de `POST
+/lotes/:id/aderir`, sem passar por `PENDENTE`. **(a) continua sem
+decisão** — não se aplica mais do mesmo jeito (não há mais janela
+`PENDENTE` a expirar), mas pode valer para outro gate (ex.: prazo entre
+`ABERTO` e `FECHADO`) — fica para quando a E5 desenhar isso.
 
 ---
 

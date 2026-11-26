@@ -33,11 +33,12 @@
 - ✅ RlsInterceptor fail-closed (`@DbRoleMeta` obrigatório, sem default implícito) + checagem papel-vs-role + role `app_admin` (commit `55e08dc`)
 - ✅ RLS em `HubLogistico` — catálogo público, sem escrita via API (commit `4e70485`)
 - ✅ `migrate diff --exit-code = 0` confirmado após cada passo
-- ✅ `npm run test:rls`: **67/67 casos passando**
+- ✅ `npm run test:rls`: **73/73 casos passando**
 - ✅ `IntencaoCompra` (commit `0149854`) — módulo `src/lotes/`, `test:rls` 55 → 58 casos
 - ✅ Estado `CANDIDATO` e confirmação/recusa do fornecedor (commit `b531f77`) — `test:rls` 58 → 64 casos
 - ✅ Adesão do comprador + rateio proporcional (commit `8fcedb5`) — `test:rls` 64 → 67 casos
-- ⏳ `Pagamento` + `Repasse` ← **PRÓXIMO**
+- ✅ RLS + leitura em `Pagamento`/`Repasse`, escopo reduzido (commit `90f8bd0`) — `test:rls` 67 → 73 casos
+- ⏳ Commit final + `migrate diff` (passo 4.7) ← **PRÓXIMO**
 
 ---
 
@@ -78,12 +79,14 @@
 6. Testes: unit (164 total, `lotes` 93,1%) + e2e (67 total) + test:rls (19a-19c, 64 → 67 total)
 7. Lacunas registradas: `totalQuantidade`/capacidade do hub e descoberta de lote `ABERTO` pelo comprador, ambas para a E5
 
-#### Passo 4.6 — Pagamento e Repasse ← PRÓXIMO
-1. Entidades `Pagamento` + `Repasse` com RLS por papel
-2. Status flow: `PENDENTE → CONFIRMADO → REPASSADO`
-3. Testes
+#### Passo 4.6 — Pagamento e Repasse ✅ concluído, escopo reduzido (commit `90f8bd0`)
+1. `Pagamento`/`Repasse` já existiam desde a E1 sem RLS — este passo só habilitou RLS + leitura; criação real fica para a E5 junto com `FECHADO`/`DESPACHADO`/`ENTREGUE` em `Lote` (ainda não existem)
+2. **2 decisões de produto resolvidas em 26/11/2026** (desbloqueiam o escrow completo pra E5): (1) `FECHADO` é irreversível, não pode ser cancelado; (2) `Pagamento` nasce `RETIDO` na adesão (pré-pago), não no despacho
+3. `Repasse` (fornecedorId direto): política `app_fornecedor` direta. `Pagamento` (sem compradorId direto): função `SECURITY DEFINER` fail-closed `fn_pagamento_comprador` (mesmo padrão de `fn_breakdown_lote`)
+4. `GET /lotes/:id/pagamento` (comprador), `GET /lotes/:id/repasse` (fornecedor), `GET /admin/lotes/:id/pagamento` + `/repasse` (admin)
+5. Testes: unit (176 total, `lotes` 93,96%) + e2e (75 total) + test:rls (20a-20f, 67 → 73 total)
 
-#### Passo 4.7 — Commit + migrate diff
+#### Passo 4.7 — Commit + migrate diff ← PRÓXIMO
 - `migrate diff --exit-code = 0`
 - Commit: `feat(be): E4 completo — lotes, intenção, adesão, rateio, pagamento`
 - **PARAR e aguardar aprovação**
@@ -231,4 +234,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 26/11/2026 — passo 4.5 (adesão e rateio) concluído, passo 4.6 (pagamento e repasse) é o próximo*
+*Última atualização: 26/11/2026 — passo 4.6 (RLS/leitura em Pagamento/Repasse, escopo reduzido) concluído; decisões do escrow completo resolvidas (ver CLAUDE.md seção 10); passo 4.7 (commit final + migrate diff) é o próximo*
