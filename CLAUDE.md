@@ -129,14 +129,14 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - ✅ RLS em `HubLogistico` — catálogo público, **sem escrita via API** (nenhum role de app grava nela, só leitura; commit `4e70485`)
 - ✅ `migrate diff --exit-code = 0` confirmado após cada etapa acima
 - ✅ `IntencaoCompra` — módulo `src/lotes/`, RLS (comprador próprias + app_service todas), "cancelar" é DELETE físico (commit `0149854`)
-- ✅ `npm run test:rls`: **58/58 casos passando**
+- ✅ Estado `CANDIDATO` em `Lote` + confirmação/recusa do fornecedor (commit `b531f77`)
+- ✅ `npm run test:rls`: **64/64 casos passando**
 
 **Ainda pendente na E4:**
-1. Estado `CANDIDATO`, confirmação do fornecedor ← **PRÓXIMO**
-2. Adesão de comprador ao lote
-3. Rateio proporcional (integrar `fn_breakdown_lote`)
-4. `Pagamento` + `Repasse`
-5. Cobertura ≥70% nos novos módulos
+1. Adesão de comprador ao lote ← **PRÓXIMO**
+2. Rateio proporcional (integrar `fn_breakdown_lote`)
+3. `Pagamento` + `Repasse`
+4. Cobertura ≥70% nos novos módulos
 
 ---
 
@@ -174,13 +174,17 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - CRUD comprador: `POST/GET/DELETE /intencoes` (módulo `src/lotes/`) — "cancelar" é DELETE físico, sem 4º status
 - `test:rls`: 55 → 58 casos (17a–17c)
 
-**Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor** ← PRÓXIMO
-- Status de `Lote`: `CANDIDATO` → confirmação do fornecedor → `ABERTO`
-- Endpoint: `POST /lotes/:id/confirmar` (fornecedor dono da disponibilidade)
-- Trigger: validar que fornecedor confirma apenas lotes do seu produto/hub
-- Testes
+**Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor** ✅ concluído (commit `b531f77`)
+- `Lote.fornecedorId` denormalizado + FK composta `(produtoId,fornecedorId) -> Produto(id,fornecedorId)` (mesmo padrão de `DisponibilidadeFornecedor`)
+- `StatusLote.CANDIDATO` (criado pelo job de casamento, E5) + trigger `fn_lote_valida_transicao` (BEFORE UPDATE): confirmar (`CANDIDATO→ABERTO`), recusar/override (`CANDIDATO→CANCELADO`), override admin (`ABERTO→CANCELADO`)
+- RLS em `Lote` para `app_fornecedor`: SELECT/UPDATE(`status`,`motivoCancelamento`) restritos ao próprio `fornecedorId`
+- Endpoints: `GET /lotes`, `GET /lotes/:id`, `POST /lotes/:id/confirmar`, `POST /lotes/:id/recusar` (módulo `src/lotes/`)
+- `LotesService` checa precondição (`status === 'CANDIDATO'`) **antes** do `UPDATE` — achado real via e2e: re-confirmar um lote já `ABERTO` faz `NEW.status = OLD.status`, que cai no atalho "sem mudança de estado" do trigger e passava sem erro
+- `fn_breakdown_lote` passou a retornar também `volume_m3` (cálculo que tinha ficado pendente na migration de unidades comerciais); `app_definer` ganhou `GRANT SELECT` em `Lote`/`Produto` (SECURITY DEFINER roda com privilégio do dono, não do caller)
+- `ErrorCode` ganhou `TRANSICAO_INVALIDA` (409)
+- `test:rls`: 58 → 64 casos (18a–18e + 11c)
 
-**Passo 4.5 — Adesão e rateio**
+**Passo 4.5 — Adesão e rateio** ← PRÓXIMO
 - `PedidoLote`: criar adesão do comprador a lote `ABERTO`
 - Integrar `fn_breakdown_lote`: cálculo de `costShare` proporcional a `quantidade`
 - Endpoint: `GET /lotes/:id/breakdown` (acessível a participante + admin)
@@ -380,4 +384,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 25/11/2026 — correção de status (passos 4.1/4.2 já concluídos antes da sessão de alinhamento de 23/11, não eram mais "próximo passo")*
+*Última atualização: 26/11/2026 — passo 4.4 (estado CANDIDATO e confirmação do fornecedor) concluído, passo 4.5 (adesão e rateio) é o próximo*

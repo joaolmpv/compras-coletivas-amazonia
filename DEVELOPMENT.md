@@ -33,9 +33,10 @@
 - ✅ RlsInterceptor fail-closed (`@DbRoleMeta` obrigatório, sem default implícito) + checagem papel-vs-role + role `app_admin` (commit `55e08dc`)
 - ✅ RLS em `HubLogistico` — catálogo público, sem escrita via API (commit `4e70485`)
 - ✅ `migrate diff --exit-code = 0` confirmado após cada passo
-- ✅ `npm run test:rls`: **55/55 casos passando**
+- ✅ `npm run test:rls`: **64/64 casos passando**
 - ✅ `IntencaoCompra` (commit `0149854`) — módulo `src/lotes/`, `test:rls` 55 → 58 casos
-- ⏳ Estado `CANDIDATO` e confirmação do fornecedor ← **PRÓXIMO**
+- ✅ Estado `CANDIDATO` e confirmação/recusa do fornecedor (commit `b531f77`) — `test:rls` 58 → 64 casos
+- ⏳ Adesão de comprador ao lote ← **PRÓXIMO**
 
 ---
 
@@ -59,13 +60,15 @@
 3. CRUD: `POST/GET/DELETE /intencoes` (módulo `src/lotes/`)
 4. Testes: unit (lotes ~87%) + e2e (10 casos) + test:rls (17a-17c, 58/58 total)
 
-#### Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor ← PRÓXIMO
-1. Status `CANDIDATO` no enum de `Lote`
-2. Endpoint `POST /lotes/:id/confirmar` (fornecedor dono)
-3. Trigger: validar que fornecedor confirma apenas lotes do seu produto/hub
-4. Testes
+#### Passo 4.4 — Estado CANDIDATO e confirmação do fornecedor ✅ concluído (commit `b531f77`)
+1. Status `CANDIDATO` no enum de `Lote` + `Lote.fornecedorId` denormalizado (FK composta, mesmo padrão de `DisponibilidadeFornecedor`)
+2. Trigger `fn_lote_valida_transicao` (BEFORE UPDATE): valida as transições permitidas (confirmar, recusar, override admin) — RLS garante QUEM, o trigger garante QUAL transição
+3. Endpoints: `GET /lotes`, `GET /lotes/:id`, `POST /lotes/:id/confirmar`, `POST /lotes/:id/recusar` (fornecedor dono, via RLS)
+4. `LotesService` checa precondição (status = `CANDIDATO`) antes do UPDATE — achado real via e2e: re-confirmar lote já `ABERTO` é um no-op de status (`NEW=OLD`) que o trigger deixa passar sem validar
+5. `fn_breakdown_lote` passou a retornar `volume_m3` (cálculo pendente desde a migration de unidades); grants de `app_definer` corrigidos (SECURITY DEFINER roda como o dono)
+6. Testes: unit (148 total) + e2e (57 total) + test:rls (18a-18e, 11c, 58 → 64 total)
 
-#### Passo 4.5 — Adesão e rateio
+#### Passo 4.5 — Adesão e rateio ← PRÓXIMO
 1. `PedidoLote`: criar adesão do comprador a lote `ABERTO`
 2. Integrar `fn_breakdown_lote`: cálculo de `costShare`
 3. Endpoint `GET /lotes/:id/breakdown` (participante + admin)
@@ -224,4 +227,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 25/11/2026 — correção de status (passos 4.1/4.2 já concluídos, ver seção E4)*
+*Última atualização: 26/11/2026 — passo 4.4 (estado CANDIDATO e confirmação do fornecedor) concluído, passo 4.5 (adesão e rateio) é o próximo*
