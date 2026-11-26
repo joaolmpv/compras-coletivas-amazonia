@@ -33,10 +33,11 @@
 - ✅ RlsInterceptor fail-closed (`@DbRoleMeta` obrigatório, sem default implícito) + checagem papel-vs-role + role `app_admin` (commit `55e08dc`)
 - ✅ RLS em `HubLogistico` — catálogo público, sem escrita via API (commit `4e70485`)
 - ✅ `migrate diff --exit-code = 0` confirmado após cada passo
-- ✅ `npm run test:rls`: **64/64 casos passando**
+- ✅ `npm run test:rls`: **67/67 casos passando**
 - ✅ `IntencaoCompra` (commit `0149854`) — módulo `src/lotes/`, `test:rls` 55 → 58 casos
 - ✅ Estado `CANDIDATO` e confirmação/recusa do fornecedor (commit `b531f77`) — `test:rls` 58 → 64 casos
-- ⏳ Adesão de comprador ao lote ← **PRÓXIMO**
+- ✅ Adesão do comprador + rateio proporcional (commit `8fcedb5`) — `test:rls` 64 → 67 casos
+- ⏳ `Pagamento` + `Repasse` ← **PRÓXIMO**
 
 ---
 
@@ -68,13 +69,16 @@
 5. `fn_breakdown_lote` passou a retornar `volume_m3` (cálculo pendente desde a migration de unidades); grants de `app_definer` corrigidos (SECURITY DEFINER roda como o dono)
 6. Testes: unit (148 total) + e2e (57 total) + test:rls (18a-18e, 11c, 58 → 64 total)
 
-#### Passo 4.5 — Adesão e rateio ← PRÓXIMO
-1. `PedidoLote`: criar adesão do comprador a lote `ABERTO`
-2. Integrar `fn_breakdown_lote`: cálculo de `costShare`
-3. Endpoint `GET /lotes/:id/breakdown` (participante + admin)
-4. Testes de rateio com múltiplos compradores + verificação de soma = total
+#### Passo 4.5 — Adesão e rateio ✅ concluído (commit `8fcedb5`)
+1. `Lote.totalVolumeM3 → totalQuantidade` (Decimal, D-C) — sem uso ativo ainda (ver lacunas abaixo)
+2. `PedidoLote`: adesão só em lote `ABERTO`, trigger `fn_pedidolote_requer_lote_aberto` (BEFORE INSERT)
+3. `fn_breakdown_lote`: `cost_share` passa a ser calculado (`totalCost x quantidade / soma`), não mais lido de `PedidoLote.costShare` (sempre NULL)
+4. `POST /lotes/:id/aderir` + `GET /lotes/:id/breakdown` (comprador) e `GET /admin/lotes/:id/breakdown` (admin, sem anonimização — primeira rota admin da app)
+5. `ErrorCode`: `LOTE_JA_FECHADO`, `COMPRADOR_JA_ADERIU`
+6. Testes: unit (164 total, `lotes` 93,1%) + e2e (67 total) + test:rls (19a-19c, 64 → 67 total)
+7. Lacunas registradas: `totalQuantidade`/capacidade do hub e descoberta de lote `ABERTO` pelo comprador, ambas para a E5
 
-#### Passo 4.6 — Pagamento e Repasse
+#### Passo 4.6 — Pagamento e Repasse ← PRÓXIMO
 1. Entidades `Pagamento` + `Repasse` com RLS por papel
 2. Status flow: `PENDENTE → CONFIRMADO → REPASSADO`
 3. Testes
@@ -227,4 +231,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 26/11/2026 — passo 4.4 (estado CANDIDATO e confirmação do fornecedor) concluído, passo 4.5 (adesão e rateio) é o próximo*
+*Última atualização: 26/11/2026 — passo 4.5 (adesão e rateio) concluído, passo 4.6 (pagamento e repasse) é o próximo*

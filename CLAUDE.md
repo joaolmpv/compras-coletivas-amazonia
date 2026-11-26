@@ -130,13 +130,12 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - ✅ `migrate diff --exit-code = 0` confirmado após cada etapa acima
 - ✅ `IntencaoCompra` — módulo `src/lotes/`, RLS (comprador próprias + app_service todas), "cancelar" é DELETE físico (commit `0149854`)
 - ✅ Estado `CANDIDATO` em `Lote` + confirmação/recusa do fornecedor (commit `b531f77`)
-- ✅ `npm run test:rls`: **64/64 casos passando**
+- ✅ Adesão do comprador (`PedidoLote`) + rateio proporcional via `fn_breakdown_lote` (commit `8fcedb5`)
+- ✅ `npm run test:rls`: **67/67 casos passando**
 
 **Ainda pendente na E4:**
-1. Adesão de comprador ao lote ← **PRÓXIMO**
-2. Rateio proporcional (integrar `fn_breakdown_lote`)
-3. `Pagamento` + `Repasse`
-4. Cobertura ≥70% nos novos módulos
+1. `Pagamento` + `Repasse` ← **PRÓXIMO**
+2. Cobertura ≥70% nos novos módulos (já ok: `lotes` 93,1%)
 
 ---
 
@@ -184,13 +183,16 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - `ErrorCode` ganhou `TRANSICAO_INVALIDA` (409)
 - `test:rls`: 58 → 64 casos (18a–18e + 11c)
 
-**Passo 4.5 — Adesão e rateio** ← PRÓXIMO
-- `PedidoLote`: criar adesão do comprador a lote `ABERTO`
-- Integrar `fn_breakdown_lote`: cálculo de `costShare` proporcional a `quantidade`
-- Endpoint: `GET /lotes/:id/breakdown` (acessível a participante + admin)
-- Testes de rateio com múltiplos compradores + verificação de soma = total
+**Passo 4.5 — Adesão e rateio** ✅ concluído (commit `8fcedb5`)
+- `Lote.totalVolumeM3` → `totalQuantidade` (Decimal, D-C: agregado em unidade comercial, não m³ direto) — sem uso ativo ainda, ver lacunas (seção 10)
+- `PedidoLote`: adesão só em lote `ABERTO`, estrutural via trigger `fn_pedidolote_requer_lote_aberto` (BEFORE INSERT) — RLS garante QUEM, o trigger garante QUAL estado
+- `fn_breakdown_lote`: `cost_share` passa a ser **calculado** (`Lote.totalCost x quantidade / soma(quantidade)` no lote), não mais o valor armazenado em `PedidoLote.costShare` (sempre `NULL` hoje); null-safe quando `totalCost` ainda não foi definido
+- `POST /lotes/:id/aderir` e `GET /lotes/:id/breakdown` (comprador, `AdesaoController`/`AdesaoService`) — breakdown reusa `fn_breakdown_lote` (fail-closed, própria linha identificada + demais anonimizadas)
+- `GET /admin/lotes/:id/breakdown` (primeira rota admin da app) — sem anonimização (D-E: admin vê tudo), query direta via Prisma + cálculo em TS
+- `ErrorCode` ganhou `LOTE_JA_FECHADO` (409) e `COMPRADOR_JA_ADERIU` (409)
+- `test:rls`: 64 → 67 casos (19a–19c); caso 4c atualizado para o novo cálculo ao vivo de `cost_share`
 
-**Passo 4.6 — Pagamento e Repasse**
+**Passo 4.6 — Pagamento e Repasse** ← PRÓXIMO
 - Entidades `Pagamento` (comprador → plataforma) e `Repasse` (plataforma → fornecedor)
 - RLS: comprador vê apenas seus pagamentos; fornecedor vê apenas seus repasses; admin vê ambos
 - Status flow: `PENDENTE` → `CONFIRMADO` → `REPASSADO`
@@ -349,7 +351,8 @@ docs/
 |--------|-------|
 | Hash encadeado em LogAuditoria (quem calcula?) | E6 |
 | `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
-| HubLogistico sem RLS (catálogo público sem política) | E4 passo 4.2 |
+| `Lote.totalQuantidade` nunca mantido (nenhum trigger/serviço atualiza o agregado) nem checado contra `HubLogistico.capacityM3` — decisão explícita de 26/11/2026 (passo 4.5): adiado porque o job de casamento (E5) já precisa cruzar volume com capacidade pra formar o lote | E5 |
+| Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda | E5 (casamento) / E7 (SSE) |
 | Acréscimos ao TCC: resultados v4, concorrência E4, usabilidade OE3, Pearson OE4 | Preencher após experimentos |
 
 ---
@@ -384,4 +387,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 26/11/2026 — passo 4.4 (estado CANDIDATO e confirmação do fornecedor) concluído, passo 4.5 (adesão e rateio) é o próximo*
+*Última atualização: 26/11/2026 — passo 4.5 (adesão e rateio) concluído, passo 4.6 (pagamento e repasse) é o próximo*
