@@ -27,6 +27,7 @@ enum PapelUsuario {
 }
 
 enum StatusLote {
+  CANDIDATO // E4 passo 4.4 -- criado pelo job de casamento (E5, ainda nao implementado)
   ABERTO
   FECHADO
   DESPACHADO
@@ -149,7 +150,10 @@ model Produto {
   volumePorUnidadeM3            Float // CHECK > 0 na migration
   fornecedorId                  String
   fornecedor                    Fornecedor                  @relation(fields: [fornecedorId], references: [id])
-  lotes                         Lote[]
+  lotes                         Lote[]                      @relation("lote_produto")
+  // Mesmo padrao de disponibilidadesPorFornecedor -- so representa a FK
+  // composta de Lote, nunca navegada pela aplicacao.
+  lotesPorFornecedor            Lote[]                      @relation("lote_produto_fornecedor")
   intencoesCompra               IntencaoCompra[] // D-B / E4 passo 4.3
   // D-B (E3). Dois lados pro MESMO par de modelos -- a relacao simples
   // (so produtoId) e a relacao composta (produtoId+fornecedorId, pra
@@ -263,7 +267,15 @@ model IntencaoCompra {
 model Lote {
   id                 String              @id @default(cuid())
   produtoId          String
-  produto            Produto             @relation(fields: [produtoId], references: [id])
+  produto            Produto             @relation("lote_produto", fields: [produtoId], references: [id])
+  // So pra representar a FK composta (fornecedorId precisa bater com o
+  // dono real do produto) -- nunca navegada pela aplicacao, mesmo padrao
+  // de DisponibilidadeFornecedor.produtoFornecedor (migration 20261112150000).
+  produtoFornecedor  Produto             @relation("lote_produto_fornecedor", fields: [produtoId, fornecedorId], references: [id, fornecedorId])
+  // Denormalizado de produto.fornecedorId -- RLS por coluna direta pro
+  // app_fornecedor confirmar/recusar o proprio lote, nunca subselect
+  // (mesmo motivo de sempre nesse projeto).
+  fornecedorId       String
   hubId              String
   hub                HubLogistico        @relation(fields: [hubId], references: [id])
   status             StatusLote          @default(ABERTO)

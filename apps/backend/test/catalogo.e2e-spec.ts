@@ -229,7 +229,9 @@ describe('CatalogoModule (e2e)', () => {
         .send({ name: 'Produto com lote', precoPorUnidade: 1, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
-      await admin.lote.create({ data: { produtoId: criado.body.id, hubId } });
+      await admin.lote.create({
+        data: { produtoId: criado.body.id, fornecedorId: fornecedor.fornecedorId, hubId },
+      });
 
       const resposta = await request(app.getHttpServer())
         .delete(`/produtos/${criado.body.id}`)

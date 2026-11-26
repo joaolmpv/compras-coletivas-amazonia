@@ -11,7 +11,8 @@ export type ErrorCode =
   | 'SEM_PERMISSAO'
   | 'RECURSO_NAO_ENCONTRADO'
   | 'RECURSO_EM_USO'
-  | 'DISPONIBILIDADE_JA_EXISTE';
+  | 'DISPONIBILIDADE_JA_EXISTE'
+  | 'TRANSICAO_INVALIDA';
 
 export class AppException extends HttpException {
   constructor(

@@ -89,9 +89,9 @@ INSERT INTO "HubLogistico" (id, name, city, "fixedDispatchCost", "variableCostPe
 INSERT INTO "DisponibilidadeFornecedor" (id, "produtoId", "fornecedorId", "hubId", "quantidadeMinima", "quantidadeMaxima", "prazoMaximoEsperaDias", "createdAt") VALUES
   ('test_disp_fornecedor_2', 'test_produto_2', 'test_fornecedor_2', 'test_hub_1', 1, 10, 5, now());
 
-INSERT INTO "Lote" (id, "produtoId", "hubId", status, "totalVolumeM3", "createdAt") VALUES
-  ('test_lote_1', 'test_produto_1', 'test_hub_1', 'ABERTO', 0, now()),
-  ('test_lote_2', 'test_produto_1', 'test_hub_1', 'ABERTO', 0, now()),
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolumeM3", "createdAt") VALUES
+  ('test_lote_1', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 0, now()),
+  ('test_lote_2', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 0, now()),
   -- Fixtures da Avaliacao verificada (E4, migration 20261112140512): o
   -- trigger fn_avaliacao_requer_entregue agora roda em QUALQUER insert em
   -- Avaliacao, inclusive os de postgres abaixo -- triggers nao sao
@@ -100,11 +100,11 @@ INSERT INTO "Lote" (id, "produtoId", "hubId", status, "totalVolumeM3", "createdA
   -- lote distinto por fixture, nao o mesmo reaproveitado, porque
   -- PedidoLote tem @@unique([loteId, compradorId]) (um comprador so tem
   -- UM pedido por lote).
-  ('test_lote_entregue_a', 'test_produto_1', 'test_hub_1', 'ENTREGUE', 1, now()),
-  ('test_lote_entregue_b', 'test_produto_1', 'test_hub_1', 'ENTREGUE', 1, now()),
-  ('test_lote_entregue_c', 'test_produto_1', 'test_hub_1', 'ENTREGUE', 1, now()),
-  ('test_lote_entregue_d', 'test_produto_1', 'test_hub_1', 'ENTREGUE', 1, now()),
-  ('test_lote_entregue_e', 'test_produto_1', 'test_hub_1', 'ENTREGUE', 1, now());
+  ('test_lote_entregue_a', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_b', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_c', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_d', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_e', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now());
 
 INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade", "costShare") VALUES
   ('test_pedido_a', 'test_lote_1', 'test_comprador_a', 5.0, 123.45),
@@ -517,10 +517,19 @@ SET LOCAL app.comprador_id = 'test_comprador_a';
 DO $$
 DECLARE
   total int;
+  v_volume double precision;
 BEGIN
   SELECT count(*) INTO total FROM fn_breakdown_lote('test_lote_1');
   PERFORM pg_temp.registrar('caso 11b: fn_breakdown_lote funciona via app_comprador (dono agora e app_definer)', total = 2,
     format('retornou %s linhas (esperado 2)', total));
+
+  -- caso 11c (23/11/2026, correcao de unidades): volume_m3 = quantidade x
+  -- produto.volumePorUnidadeM3 -- test_pedido_a tem quantidade=5.0,
+  -- test_produto_1 tem volumePorUnidadeM3=0.04 -> esperado 0.2.
+  SELECT volume_m3 INTO v_volume FROM fn_breakdown_lote('test_lote_1')
+    WHERE comprador_id = 'test_comprador_a';
+  PERFORM pg_temp.registrar('caso 11c: fn_breakdown_lote calcula volume_m3 (quantidade x volumePorUnidadeM3)',
+    v_volume = 0.2, format('volume_m3=%s (esperado 0.2)', v_volume));
 END
 $$;
 RESET ROLE;
@@ -571,10 +580,10 @@ RESET ROLE;
 -- Fixtures como postgres: lotes CANCELADO com cada motivo, pra testar qual
 -- libera avaliacao (so FORNECEDOR_NAO_DESPACHOU) e qual nao.
 
-INSERT INTO "Lote" (id, "produtoId", "hubId", status, "totalVolumeM3", "motivoCancelamento", "createdAt") VALUES
-  ('test_lote_cancel_nd', 'test_produto_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_NAO_DESPACHOU', now()),
-  ('test_lote_cancel_recusou', 'test_produto_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_RECUSOU', now()),
-  ('test_lote_cancel_exp', 'test_produto_1', 'test_hub_1', 'CANCELADO', 0, 'EXPIRACAO_SEM_CONFIRMACAO', now());
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolumeM3", "motivoCancelamento", "createdAt") VALUES
+  ('test_lote_cancel_nd', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_NAO_DESPACHOU', now()),
+  ('test_lote_cancel_recusou', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_RECUSOU', now()),
+  ('test_lote_cancel_exp', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'EXPIRACAO_SEM_CONFIRMACAO', now());
 
 INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade") VALUES
   ('test_pedido_cancel_nd', 'test_lote_cancel_nd', 'test_comprador_a', 1.0),
@@ -892,6 +901,90 @@ BEGIN
   END;
   PERFORM pg_temp.registrar('caso 17c: comprador A nao insere intencao em nome de B (WITH CHECK)', bloqueado);
   RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 18: Lote CANDIDATO -- confirmacao/recusa do fornecedor (E4 4.4) ---
+-- Fixtures como postgres: um lote CANDIDATO por fornecedor (1 e 2), pra
+-- testar isolamento + confirmar/recusar + o trigger de transicao.
+
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolumeM3", "createdAt") VALUES
+  ('test_lote_candidato_f1', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANDIDATO', 0, now()),
+  ('test_lote_candidato_f2', 'test_produto_2', 'test_fornecedor_2', 'test_hub_1', 'CANDIDATO', 0, now());
+
+DO $$
+DECLARE
+  cnt int;
+  ve_f2 boolean;
+BEGIN
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+  SELECT count(*) INTO cnt FROM "Lote" WHERE id = 'test_lote_candidato_f1';
+  SELECT EXISTS(SELECT 1 FROM "Lote" WHERE id = 'test_lote_candidato_f2') INTO ve_f2;
+  PERFORM pg_temp.registrar('caso 18a: fornecedor 1 ve o proprio lote CANDIDATO e NAO o do fornecedor 2',
+    cnt = 1 AND NOT ve_f2, format('cnt=%s ve_f2=%s', cnt, ve_f2));
+
+  -- 18b: confirmar (CANDIDATO -> ABERTO) no proprio lote funciona.
+  UPDATE "Lote" SET status = 'ABERTO' WHERE id = 'test_lote_candidato_f1';
+  SELECT count(*) INTO cnt FROM "Lote" WHERE id = 'test_lote_candidato_f1' AND status = 'ABERTO';
+  PERFORM pg_temp.registrar('caso 18b: fornecedor 1 confirma o proprio lote (CANDIDATO -> ABERTO)', cnt = 1);
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  linhas_afetadas int;
+  bloqueado boolean := false;
+BEGIN
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+  -- 18c: fornecedor 1 tenta recusar o lote do fornecedor 2 -- RLS esconde
+  -- a linha, UPDATE afeta 0 linhas (nao erro).
+  UPDATE "Lote" SET status = 'CANCELADO', "motivoCancelamento" = 'FORNECEDOR_RECUSOU'
+    WHERE id = 'test_lote_candidato_f2';
+  GET DIAGNOSTICS linhas_afetadas = ROW_COUNT;
+  PERFORM pg_temp.registrar('caso 18c: fornecedor 1 NAO consegue recusar lote do fornecedor 2 (RLS, 0 linhas)',
+    linhas_afetadas = 0, format('linhas afetadas=%s', linhas_afetadas));
+
+  -- 18d: trigger rejeita transicao invalida -- lote ja esta ABERTO
+  -- (confirmado em 18b); ABERTO -> ENTREGUE direto nunca foi permitido
+  -- (FECHADO/DESPACHADO/ENTREGUE ainda nao tem via de chegar la nesta
+  -- etapa). GRANT/RLS deixam passar (mesmo fornecedor, coluna certa) --
+  -- quem rejeita aqui e o trigger fn_lote_valida_transicao.
+  BEGIN
+    UPDATE "Lote" SET status = 'ENTREGUE' WHERE id = 'test_lote_candidato_f1';
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 18d: trigger rejeita transicao invalida (ABERTO -> ENTREGUE direto)', bloqueado);
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  -- 18e: recusar (CANDIDATO -> CANCELADO, FORNECEDOR_RECUSOU) no proprio
+  -- lote CANDIDATO do fornecedor 2 funciona.
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_2';
+
+  UPDATE "Lote" SET status = 'CANCELADO', "motivoCancelamento" = 'FORNECEDOR_RECUSOU'
+    WHERE id = 'test_lote_candidato_f2';
+  SELECT count(*) INTO cnt FROM "Lote"
+    WHERE id = 'test_lote_candidato_f2' AND status = 'CANCELADO' AND "motivoCancelamento" = 'FORNECEDOR_RECUSOU';
+  PERFORM pg_temp.registrar('caso 18e: fornecedor 2 recusa o proprio lote CANDIDATO (CANCELADO, FORNECEDOR_RECUSOU)', cnt = 1);
+
+  RESET app.fornecedor_id;
   RESET ROLE;
 END
 $$;

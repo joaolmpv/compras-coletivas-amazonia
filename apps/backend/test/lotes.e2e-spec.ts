@@ -11,7 +11,7 @@ function emailDe(sufixo: string) {
   return `${PREFIXO_TESTE}-${sufixo}@example.com`;
 }
 
-describe('LotesModule -- IntencaoCompra (e2e)', () => {
+describe('LotesModule (e2e)', () => {
   let app: INestApplication<App>;
   const admin = new PrismaClient({
     datasources: { db: { url: process.env.DIRECT_URL } },
@@ -55,6 +55,7 @@ describe('LotesModule -- IntencaoCompra (e2e)', () => {
   });
 
   afterAll(async () => {
+    await admin.lote.deleteMany({ where: { hubId } });
     await admin.intencaoCompra.deleteMany({
       where: { comprador: { email: { contains: PREFIXO_TESTE } } },
     });
@@ -84,7 +85,13 @@ describe('LotesModule -- IntencaoCompra (e2e)', () => {
       .send({ email, senha: 'senha12345' })
       .expect(201);
 
-    return login.body as { accessToken: string; refreshToken: string };
+    const payload = JSON.parse(
+      Buffer.from(login.body.accessToken.split('.')[1], 'base64url').toString(),
+    );
+    return {
+      ...(login.body as { accessToken: string; refreshToken: string }),
+      fornecedorId: payload.perfilId as string,
+    };
   }
 
   async function cadastrarCompradorEFazerLogin(sufixo: string) {
@@ -259,5 +266,134 @@ describe('LotesModule -- IntencaoCompra (e2e)', () => {
       .get(`/intencoes/${criada.body.id}`)
       .set('Authorization', `Bearer ${compradorA.accessToken}`)
       .expect(200);
+  });
+
+  describe('Lote -- CANDIDATO, confirmacao e recusa (passo 4.4)', () => {
+    // Sem endpoint de criacao -- o job de casamento (E5) e quem cria um
+    // Lote CANDIDATO de verdade; ainda nao implementado. Fixture direto
+    // via admin (DIRECT_URL), mesmo padrao de HubLogistico ("sem escrita
+    // via API").
+    async function criarProdutoDoFornecedor(fornecedor: { accessToken: string }, nome: string) {
+      const resposta = await request(app.getHttpServer())
+        .post('/produtos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({
+          name: nome,
+          precoPorUnidade: 10,
+          unidadeComercial: 'saco 50kg',
+          pesoPorUnidadeKg: 50,
+          volumePorUnidadeM3: 0.04,
+        })
+        .expect(201);
+      return resposta.body.id as string;
+    }
+
+    async function criarLoteCandidato(produtoId: string, fornecedorId: string) {
+      const lote = await admin.lote.create({
+        data: { produtoId, fornecedorId, hubId, status: 'CANDIDATO' },
+      });
+      return lote.id;
+    }
+
+    it('POST /lotes/:id/confirmar sem token -> 401 NAO_AUTENTICADO', async () => {
+      const resposta = await request(app.getHttpServer())
+        .post('/lotes/qualquer-id/confirmar')
+        .expect(401);
+      expect(resposta.body.error.code).toBe('NAO_AUTENTICADO');
+    });
+
+    it('COMPRADOR autenticado nao pode confirmar lote -> 403 SEM_PERMISSAO', async () => {
+      const comprador = await cadastrarCompradorEFazerLogin('comprador-sem-permissao-lote');
+      const resposta = await request(app.getHttpServer())
+        .post('/lotes/qualquer-id/confirmar')
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
+    });
+
+    it('fornecedor confirma o proprio lote CANDIDATO -- 200, status ABERTO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('lote-a');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto lote A');
+      const loteId = await criarLoteCandidato(produto, fornecedor.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/confirmar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+      expect(resposta.body.status).toBe('ABERTO');
+    });
+
+    it('fornecedor recusa o proprio lote CANDIDATO -- 200, CANCELADO/FORNECEDOR_RECUSOU', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('lote-b');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto lote B');
+      const loteId = await criarLoteCandidato(produto, fornecedor.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/recusar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+      expect(resposta.body.status).toBe('CANCELADO');
+      expect(resposta.body.motivoCancelamento).toBe('FORNECEDOR_RECUSOU');
+    });
+
+    it('fornecedor nao pode confirmar lote de OUTRO fornecedor -- 404 (RLS)', async () => {
+      const dono = await cadastrarFornecedorEFazerLogin('lote-c-dono');
+      const intruso = await cadastrarFornecedorEFazerLogin('lote-c-intruso');
+      const produto = await criarProdutoDoFornecedor(dono, 'Produto lote C');
+      const loteId = await criarLoteCandidato(produto, dono.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/confirmar`)
+        .set('Authorization', `Bearer ${intruso.accessToken}`)
+        .expect(404);
+      expect(resposta.body.error.code).toBe('RECURSO_NAO_ENCONTRADO');
+
+      // Confirma que o lote do dono nao foi afetado pela tentativa.
+      const aindaCandidato = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}`)
+        .set('Authorization', `Bearer ${dono.accessToken}`)
+        .expect(200);
+      expect(aindaCandidato.body.status).toBe('CANDIDATO');
+    });
+
+    it('confirmar um lote que ja esta ABERTO -- 409 TRANSICAO_INVALIDA (trigger)', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('lote-d');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto lote D');
+      const loteId = await criarLoteCandidato(produto, fornecedor.fornecedorId);
+
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/confirmar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/confirmar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(409);
+      expect(resposta.body.error.code).toBe('TRANSICAO_INVALIDA');
+    });
+
+    it('GET /lotes isola por fornecedor (RLS, nao WHERE)', async () => {
+      const fornecedorE = await cadastrarFornecedorEFazerLogin('lote-e');
+      const fornecedorF = await cadastrarFornecedorEFazerLogin('lote-f');
+      const produtoE = await criarProdutoDoFornecedor(fornecedorE, 'Produto lote E');
+      const produtoF = await criarProdutoDoFornecedor(fornecedorF, 'Produto lote F');
+      await criarLoteCandidato(produtoE, fornecedorE.fornecedorId);
+      await criarLoteCandidato(produtoF, fornecedorF.fornecedorId);
+
+      const listaE = await request(app.getHttpServer())
+        .get('/lotes')
+        .set('Authorization', `Bearer ${fornecedorE.accessToken}`)
+        .expect(200);
+
+      expect(listaE.body.items.length).toBeGreaterThanOrEqual(1);
+      expect(
+        listaE.body.items.every((l: { id: string }) => l.id !== undefined),
+      ).toBe(true);
+      // Nenhum item retornado pertence ao fornecedor F (RLS, nao o WHERE).
+      const idsDeF = await admin.lote.findMany({ where: { fornecedorId: fornecedorF.fornecedorId } });
+      const idsDeFSet = new Set(idsDeF.map((l) => l.id));
+      expect(listaE.body.items.some((l: { id: string }) => idsDeFSet.has(l.id))).toBe(false);
+    });
   });
 });
