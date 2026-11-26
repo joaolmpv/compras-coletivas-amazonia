@@ -41,6 +41,10 @@
 --  19. trg_pedidolote_requer_lote_aberto (E4 4.5): adesao so em lote
 --      ABERTO, rejeitada em qualquer outro estado; fn_breakdown_lote
 --      calcula cost_share proporcional e a soma bate com Lote.totalCost.
+--  20. Pagamento/Repasse (E4 4.6): FORCE RLS nao quebrou o GRANT antigo
+--      de app_service; app_comprador sem GRANT direto em Pagamento (so
+--      via fn_pagamento_comprador, fail-closed); app_fornecedor isolado
+--      por fornecedorId em Repasse; app_admin ve tudo.
 
 BEGIN;
 
@@ -1080,6 +1084,120 @@ BEGIN
   );
 
   RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 20: Pagamento/Repasse -- RLS + leitura (E4 4.6) -----------------
+-- Fixtures como postgres: Pagamento de test_pedido_a/b (ja existentes,
+-- test_lote_1), Repasse de test_fornecedor_1 (test_lote_1) e
+-- test_fornecedor_2 (test_lote_candidato_f2, so pra isolamento).
+
+INSERT INTO "Pagamento" (id, "pedidoLoteId", status, valor, "updatedAt") VALUES
+  ('test_pagamento_a', 'test_pedido_a', 'RETIDO', 50.00, now()),
+  ('test_pagamento_b', 'test_pedido_b', 'RETIDO', 70.00, now());
+
+INSERT INTO "Repasse" (id, "loteId", "fornecedorId", "valorTotal", "createdAt") VALUES
+  ('test_repasse_1', 'test_lote_1', 'test_fornecedor_1', 120.00, now()),
+  ('test_repasse_2', 'test_lote_candidato_f2', 'test_fornecedor_2', 999.00, now());
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_service;
+  SELECT count(*) INTO cnt FROM "Pagamento" WHERE id IN ('test_pagamento_a', 'test_pagamento_b');
+  PERFORM pg_temp.registrar(
+    'caso 20a: app_service ve Pagamento depois do FORCE RLS (grant antigo nao quebrou)',
+    cnt = 2, format('cnt=%s', cnt)
+  );
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  tem_grant boolean;
+BEGIN
+  SELECT has_table_privilege('app_comprador', '"Pagamento"', 'SELECT') INTO tem_grant;
+  PERFORM pg_temp.registrar(
+    'caso 20b: app_comprador sem GRANT direto em Pagamento (acesso so via fn_pagamento_comprador)',
+    NOT tem_grant
+  );
+END
+$$;
+
+DO $$
+DECLARE
+  linha record;
+  achou boolean := false;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  FOR linha IN SELECT * FROM fn_pagamento_comprador('test_lote_1') LOOP
+    IF linha.valor = 50.00 AND linha.status = 'RETIDO' THEN
+      achou := true;
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.registrar('caso 20c: fn_pagamento_comprador devolve o proprio Pagamento', achou);
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  total int;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_c';
+
+  SELECT count(*) INTO total FROM fn_pagamento_comprador('test_lote_1');
+  PERFORM pg_temp.registrar(
+    'caso 20d: fn_pagamento_comprador fail-closed pra quem nao participa do lote',
+    total = 0, format('total=%s', total)
+  );
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  ve_proprio boolean;
+  ve_outro   boolean;
+BEGIN
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+  SELECT EXISTS(SELECT 1 FROM "Repasse" WHERE id = 'test_repasse_1') INTO ve_proprio;
+  SELECT EXISTS(SELECT 1 FROM "Repasse" WHERE id = 'test_repasse_2') INTO ve_outro;
+  PERFORM pg_temp.registrar(
+    'caso 20e: app_fornecedor so ve o proprio Repasse (nao o do fornecedor 2)',
+    ve_proprio AND NOT ve_outro, format('ve_proprio=%s ve_outro=%s', ve_proprio, ve_outro)
+  );
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  cnt_pagamento int;
+  cnt_repasse   int;
+BEGIN
+  SET LOCAL ROLE app_admin;
+  SELECT count(*) INTO cnt_pagamento FROM "Pagamento" WHERE id IN ('test_pagamento_a', 'test_pagamento_b');
+  SELECT count(*) INTO cnt_repasse FROM "Repasse" WHERE id IN ('test_repasse_1', 'test_repasse_2');
+  PERFORM pg_temp.registrar(
+    'caso 20f: app_admin ve todos os Pagamento e Repasse (sem restricao)',
+    cnt_pagamento = 2 AND cnt_repasse = 2,
+    format('cnt_pagamento=%s cnt_repasse=%s', cnt_pagamento, cnt_repasse)
+  );
   RESET ROLE;
 END
 $$;

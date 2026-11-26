@@ -56,6 +56,11 @@ describe('LotesModule (e2e)', () => {
   });
 
   afterAll(async () => {
+    // Pagamento_pedidoLoteId_fkey e Repasse_loteId_fkey tambem sao ON
+    // DELETE RESTRICT -- mesma razao do PedidoLote abaixo, precisam sumir
+    // primeiro.
+    await admin.pagamento.deleteMany({ where: { pedidoLote: { lote: { hubId } } } });
+    await admin.repasse.deleteMany({ where: { lote: { hubId } } });
     // PedidoLote_loteId_fkey e ON DELETE RESTRICT -- precisa sumir antes
     // do Lote, senao o deleteMany abaixo falha com violacao de FK.
     await admin.pedidoLote.deleteMany({ where: { lote: { hubId } } });
@@ -620,6 +625,163 @@ describe('LotesModule (e2e)', () => {
       const comprador = await cadastrarCompradorEFazerLogin('breakdown-admin-sem-permissao');
       const resposta = await request(app.getHttpServer())
         .get('/admin/lotes/qualquer-id/breakdown')
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
+    });
+  });
+
+  describe('Pagamento e Repasse -- RLS e leitura (passo 4.6)', () => {
+    // Sem endpoint de criacao nesta etapa (escopo reduzido, aprovado em
+    // 26/11/2026 -- ver CLAUDE.md secao 10): Pagamento/Repasse de verdade
+    // dependem de FECHADO/DESPACHADO/ENTREGUE em Lote, que ainda nao
+    // existe. Fixture direto via admin, mesmo padrao de Lote CANDIDATO.
+    async function criarProdutoDoFornecedor(fornecedor: { accessToken: string }, nome: string) {
+      const resposta = await request(app.getHttpServer())
+        .post('/produtos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({
+          name: nome,
+          precoPorUnidade: 10,
+          unidadeComercial: 'saco 50kg',
+          pesoPorUnidadeKg: 50,
+          volumePorUnidadeM3: 0.04,
+        })
+        .expect(201);
+      return resposta.body.id as string;
+    }
+
+    async function criarLoteAberto(produtoId: string, fornecedorId: string) {
+      const lote = await admin.lote.create({ data: { produtoId, fornecedorId, hubId, status: 'ABERTO' } });
+      return lote.id as string;
+    }
+
+    it('comprador ve o proprio pagamento -- GET /lotes/:id/pagamento', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('pagamento-a-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('pagamento-a-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto pagamento A');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const pedido = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      await admin.pagamento.create({
+        data: { pedidoLoteId: pedido.body.id, status: 'RETIDO', valor: 50 },
+      });
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/pagamento`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(200);
+      expect(resposta.body).toMatchObject({ status: 'RETIDO', valor: 50 });
+    });
+
+    it('GET /lotes/:id/pagamento -- comprador que nao participa ou sem Pagamento ainda -- 404', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('pagamento-b-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('pagamento-b-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto pagamento B');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/pagamento`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(404);
+      expect(resposta.body.error.code).toBe('RECURSO_NAO_ENCONTRADO');
+    });
+
+    it('FORNECEDOR autenticado nao pode acessar GET /lotes/:id/pagamento -- 403 SEM_PERMISSAO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('pagamento-c-fornecedor');
+      const resposta = await request(app.getHttpServer())
+        .get('/lotes/qualquer-id/pagamento')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
+    });
+
+    it('fornecedor ve o proprio repasse -- GET /lotes/:id/repasse', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('repasse-a');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto repasse A');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      await admin.repasse.create({
+        data: { loteId, fornecedorId: fornecedor.fornecedorId, valorTotal: 90 },
+      });
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/repasse`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(200);
+      expect(resposta.body).toMatchObject({ valorTotal: 90, status: 'AGUARDANDO' });
+    });
+
+    it('GET /lotes/:id/repasse -- ainda sem Repasse -- 404', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('repasse-b');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto repasse B');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/repasse`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(404);
+      expect(resposta.body.error.code).toBe('RECURSO_NAO_ENCONTRADO');
+    });
+
+    it('fornecedor nao ve o repasse de OUTRO fornecedor -- 404 (RLS)', async () => {
+      const dono = await cadastrarFornecedorEFazerLogin('repasse-c-dono');
+      const intruso = await cadastrarFornecedorEFazerLogin('repasse-c-intruso');
+      const produto = await criarProdutoDoFornecedor(dono, 'Produto repasse C');
+      const loteId = await criarLoteAberto(produto, dono.fornecedorId);
+
+      await admin.repasse.create({ data: { loteId, fornecedorId: dono.fornecedorId, valorTotal: 77 } });
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/repasse`)
+        .set('Authorization', `Bearer ${intruso.accessToken}`)
+        .expect(404);
+      expect(resposta.body.error.code).toBe('RECURSO_NAO_ENCONTRADO');
+    });
+
+    it('admin ve pagamentos e repasse de qualquer lote -- GET /admin/lotes/:id/pagamento e /repasse', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('admin-pr-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('admin-pr-comprador');
+      const adminUsuario = await cadastrarAdminEFazerLogin('admin-pr-raiz');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto admin PR');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const pedido = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+      await admin.pagamento.create({
+        data: { pedidoLoteId: pedido.body.id, status: 'RETIDO', valor: 40 },
+      });
+      await admin.repasse.create({
+        data: { loteId, fornecedorId: fornecedor.fornecedorId, valorTotal: 40 },
+      });
+
+      const pagamentos = await request(app.getHttpServer())
+        .get(`/admin/lotes/${loteId}/pagamento`)
+        .set('Authorization', `Bearer ${adminUsuario.accessToken}`)
+        .expect(200);
+      expect(pagamentos.body).toEqual(
+        expect.arrayContaining([expect.objectContaining({ status: 'RETIDO', valor: 40 })]),
+      );
+
+      const repasse = await request(app.getHttpServer())
+        .get(`/admin/lotes/${loteId}/repasse`)
+        .set('Authorization', `Bearer ${adminUsuario.accessToken}`)
+        .expect(200);
+      expect(repasse.body).toMatchObject({ valorTotal: 40 });
+    });
+
+    it('COMPRADOR autenticado nao pode acessar GET /admin/lotes/:id/pagamento -- 403 SEM_PERMISSAO', async () => {
+      const comprador = await cadastrarCompradorEFazerLogin('admin-pr-sem-permissao');
+      const resposta = await request(app.getHttpServer())
+        .get('/admin/lotes/qualquer-id/pagamento')
         .set('Authorization', `Bearer ${comprador.accessToken}`)
         .expect(403);
       expect(resposta.body.error.code).toBe('SEM_PERMISSAO');

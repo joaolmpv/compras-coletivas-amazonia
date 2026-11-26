@@ -10,6 +10,9 @@ function buildTxMock() {
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    repasse: {
+      findUnique: jest.fn(),
+    },
   };
 }
 
@@ -136,6 +139,21 @@ describe('LotesService', () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockRejectedValue(transicaoInvalida());
       await expect(service.recusar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+    });
+  });
+
+  describe('meuRepasse', () => {
+    it('devolve o repasse quando existe', async () => {
+      const repasse = { id: 'r1', loteId: 'l1', fornecedorId: 'f1', valorTotal: 90, status: 'AGUARDANDO' };
+      tx.repasse.findUnique.mockResolvedValue(repasse);
+      await expect(service.meuRepasse('l1')).resolves.toEqual(repasse);
+    });
+
+    it('rejeita com RECURSO_NAO_ENCONTRADO quando a RLS esconde a linha (ou ainda nao existe)', async () => {
+      tx.repasse.findUnique.mockResolvedValue(null);
+      await expect(service.meuRepasse('l-de-outro-fornecedor')).rejects.toMatchObject({
+        code: 'RECURSO_NAO_ENCONTRADO',
+      });
     });
   });
 });

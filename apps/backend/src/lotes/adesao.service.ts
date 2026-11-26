@@ -11,6 +11,15 @@ type LinhaBreakdown = {
   cost_share: number | null;
 };
 
+type LinhaPagamento = {
+  id: string;
+  status: string;
+  valor: number;
+  gatewayRef: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 /** Adesao do comprador (PedidoLote) e leitura do proprio rateio
  * (fn_breakdown_lote) -- E4 passo 4.5. Controller separado de
  * LotesController (fornecedor) porque @DbRoleMeta e fixo por rota: esta
@@ -87,6 +96,28 @@ export class AdesaoService {
         costShare: l.cost_share,
       })),
     };
+  }
+
+  /** fn_pagamento_comprador (SECURITY DEFINER, E4 passo 4.6) e fail-closed
+   * do mesmo jeito que fn_breakdown_lote: 0 linhas tanto pra lote
+   * inexistente quanto pra "existe mas ainda nao tem Pagamento" (nao ha
+   * fluxo de criacao ainda -- so RLS/leitura nesta etapa, ver CLAUDE.md
+   * secao 10) -- os dois casos viram RECURSO_NAO_ENCONTRADO, mesmo padrao
+   * do resto do projeto pra RLS/ausencia de dado. */
+  async meuPagamento(loteId: string) {
+    const tx = this.dbContext.getTx();
+    const linhas = await tx.$queryRaw<LinhaPagamento[]>`
+      SELECT * FROM fn_pagamento_comprador(${loteId})
+    `;
+    const pagamento = linhas[0];
+    if (!pagamento) {
+      throw new AppException(
+        'RECURSO_NAO_ENCONTRADO',
+        'pagamento nao encontrado para este lote',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return pagamento;
   }
 
   private mapErro(err: unknown): AppException {

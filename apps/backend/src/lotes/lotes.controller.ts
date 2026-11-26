@@ -40,4 +40,9 @@ export class LotesController {
   recusar(@Param('id') id: string) {
     return this.lotes.recusar(id);
   }
+
+  @Get(':id/repasse')
+  meuRepasse(@Param('id') id: string) {
+    return this.lotes.meuRepasse(id);
+  }
 }

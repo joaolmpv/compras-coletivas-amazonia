@@ -30,4 +30,9 @@ export class AdesaoController {
   breakdown(@Param('id') id: string, @CurrentPrincipal() principal: Principal) {
     return this.adesao.breakdown(principal.perfilId!, id);
   }
+
+  @Get(':id/pagamento')
+  meuPagamento(@Param('id') id: string) {
+    return this.adesao.meuPagamento(id);
+  }
 }

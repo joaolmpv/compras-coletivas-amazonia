@@ -39,4 +39,29 @@ export class AdminLotesService {
       })),
     };
   }
+
+  /** admin ve TODOS os Pagamento do lote (um por PedidoLote), sem
+   * anonimizacao -- diferente de AdesaoService.meuPagamento (comprador,
+   * so a propria linha via fn_pagamento_comprador). */
+  async pagamentos(loteId: string) {
+    const tx = this.dbContext.getTx();
+    const lote = await tx.lote.findUnique({ where: { id: loteId } });
+    if (!lote) {
+      throw new AppException('RECURSO_NAO_ENCONTRADO', 'lote nao encontrado', HttpStatus.NOT_FOUND);
+    }
+    return tx.pagamento.findMany({ where: { pedidoLote: { loteId } } });
+  }
+
+  async repasse(loteId: string) {
+    const tx = this.dbContext.getTx();
+    const repasse = await tx.repasse.findUnique({ where: { loteId } });
+    if (!repasse) {
+      throw new AppException(
+        'RECURSO_NAO_ENCONTRADO',
+        'repasse nao encontrado para este lote',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return repasse;
+  }
 }

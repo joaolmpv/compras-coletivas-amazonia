@@ -11,6 +11,7 @@ describe('AdesaoController', () => {
     adesao = {
       aderir: jest.fn().mockResolvedValue({ id: 'pl1' }),
       breakdown: jest.fn().mockResolvedValue({ loteId: 'l1' }),
+      meuPagamento: jest.fn().mockResolvedValue({ id: 'pg1' }),
     };
     controller = new AdesaoController(adesao as unknown as AdesaoService);
   });
@@ -23,5 +24,10 @@ describe('AdesaoController', () => {
   it('breakdown delega ao service com o compradorId do principal', async () => {
     await controller.breakdown('l1', principal);
     expect(adesao.breakdown).toHaveBeenCalledWith('c1', 'l1');
+  });
+
+  it('meuPagamento delega ao service (sem precisar do principal -- a funcao SQL ja filtra pela sessao)', async () => {
+    await controller.meuPagamento('l1');
+    expect(adesao.meuPagamento).toHaveBeenCalledWith('l1');
   });
 });

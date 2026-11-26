@@ -122,4 +122,26 @@ describe('AdesaoService', () => {
       });
     });
   });
+
+  describe('meuPagamento', () => {
+    it('devolve a linha quando fn_pagamento_comprador encontra o pagamento', async () => {
+      const pagamento = {
+        id: 'pg1',
+        status: 'RETIDO',
+        valor: 50,
+        gatewayRef: null,
+        createdAt: new Date('2026-01-01'),
+        updatedAt: new Date('2026-01-01'),
+      };
+      tx.$queryRaw.mockResolvedValue([pagamento]);
+      await expect(service.meuPagamento('l1')).resolves.toEqual(pagamento);
+    });
+
+    it('rejeita com RECURSO_NAO_ENCONTRADO quando fn_pagamento_comprador nao devolve linhas (lote inexistente, comprador nao participa, ou ainda sem Pagamento)', async () => {
+      tx.$queryRaw.mockResolvedValue([]);
+      await expect(service.meuPagamento('l1')).rejects.toMatchObject({
+        code: 'RECURSO_NAO_ENCONTRADO',
+      });
+    });
+  });
 });

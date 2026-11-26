@@ -11,6 +11,7 @@ describe('LotesController', () => {
       buscarPorId: jest.fn().mockResolvedValue({ id: 'l1' }),
       confirmar: jest.fn().mockResolvedValue({ id: 'l1', status: 'ABERTO' }),
       recusar: jest.fn().mockResolvedValue({ id: 'l1', status: 'CANCELADO' }),
+      meuRepasse: jest.fn().mockResolvedValue({ id: 'r1' }),
     };
     controller = new LotesController(lotes as unknown as LotesService);
   });
@@ -33,5 +34,10 @@ describe('LotesController', () => {
   it('recusar delega ao service', async () => {
     await controller.recusar('l1');
     expect(lotes.recusar).toHaveBeenCalledWith('l1');
+  });
+
+  it('meuRepasse delega ao service', async () => {
+    await controller.meuRepasse('l1');
+    expect(lotes.meuRepasse).toHaveBeenCalledWith('l1');
   });
 });

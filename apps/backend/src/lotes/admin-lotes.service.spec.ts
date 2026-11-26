@@ -2,7 +2,11 @@ import { AdminLotesService } from './admin-lotes.service';
 import { DbContextService } from '../common/db-context.service';
 
 function buildTxMock() {
-  return { lote: { findUnique: jest.fn() } };
+  return {
+    lote: { findUnique: jest.fn() },
+    pagamento: { findMany: jest.fn() },
+    repasse: { findUnique: jest.fn() },
+  };
 }
 
 describe('AdminLotesService', () => {
@@ -74,5 +78,37 @@ describe('AdminLotesService', () => {
     const resultado = await service.breakdown('l1');
 
     expect(resultado.participantes).toEqual([]);
+  });
+
+  describe('pagamentos', () => {
+    it('rejeita com RECURSO_NAO_ENCONTRADO quando o lote nao existe', async () => {
+      tx.lote.findUnique.mockResolvedValue(null);
+      await expect(service.pagamentos('l-inexistente')).rejects.toMatchObject({
+        code: 'RECURSO_NAO_ENCONTRADO',
+      });
+      expect(tx.pagamento.findMany).not.toHaveBeenCalled();
+    });
+
+    it('lista todos os Pagamento do lote (um por PedidoLote), sem anonimizar', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1' });
+      const pagamentos = [{ id: 'pg1', status: 'RETIDO', valor: 50 }];
+      tx.pagamento.findMany.mockResolvedValue(pagamentos);
+
+      await expect(service.pagamentos('l1')).resolves.toEqual(pagamentos);
+      expect(tx.pagamento.findMany).toHaveBeenCalledWith({ where: { pedidoLote: { loteId: 'l1' } } });
+    });
+  });
+
+  describe('repasse', () => {
+    it('devolve o repasse quando existe', async () => {
+      const repasse = { id: 'r1', loteId: 'l1', fornecedorId: 'f1', valorTotal: 90 };
+      tx.repasse.findUnique.mockResolvedValue(repasse);
+      await expect(service.repasse('l1')).resolves.toEqual(repasse);
+    });
+
+    it('rejeita com RECURSO_NAO_ENCONTRADO quando ainda nao existe', async () => {
+      tx.repasse.findUnique.mockResolvedValue(null);
+      await expect(service.repasse('l1')).rejects.toMatchObject({ code: 'RECURSO_NAO_ENCONTRADO' });
+    });
   });
 });

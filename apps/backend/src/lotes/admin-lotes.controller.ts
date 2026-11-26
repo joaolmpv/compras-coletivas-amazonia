@@ -20,4 +20,14 @@ export class AdminLotesController {
   breakdown(@Param('id') id: string) {
     return this.adminLotes.breakdown(id);
   }
+
+  @Get(':id/pagamento')
+  pagamentos(@Param('id') id: string) {
+    return this.adminLotes.pagamentos(id);
+  }
+
+  @Get(':id/repasse')
+  repasse(@Param('id') id: string) {
+    return this.adminLotes.repasse(id);
+  }
 }

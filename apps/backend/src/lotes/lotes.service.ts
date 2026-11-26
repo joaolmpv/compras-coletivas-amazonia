@@ -63,6 +63,23 @@ export class LotesService {
     }
   }
 
+  /** repasse_select_fornecedor (RLS) ja restringe ao proprio fornecedorId
+   * -- findUnique devolve null tanto pra Repasse de outro fornecedor
+   * quanto pra "ainda nao existe" (sem fluxo de criacao nesta etapa, ver
+   * CLAUDE.md secao 10) -- os dois casos viram RECURSO_NAO_ENCONTRADO. */
+  async meuRepasse(loteId: string) {
+    const tx = this.dbContext.getTx();
+    const repasse = await tx.repasse.findUnique({ where: { loteId } });
+    if (!repasse) {
+      throw new AppException(
+        'RECURSO_NAO_ENCONTRADO',
+        'repasse nao encontrado para este lote',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return repasse;
+  }
+
   /** buscarPorId ja usa a RLS (lote_select_fornecedor) pra so achar o
    * proprio lote -- reusar aqui garante RECURSO_NAO_ENCONTRADO (nao
    * TRANSICAO_INVALIDA) pra lote de outro fornecedor ou id inexistente,
