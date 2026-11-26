@@ -7,9 +7,13 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
 
-// Sem rota publica -- nesta etapa (E4 4.4), Lote so e exposto pro proprio
-// fornecedor confirmar/recusar os candidatos. Um catalogo publico de
-// lotes ABERTO (pro comprador aderir) e escopo da E4 4.5 (adesao).
+// Sem rota publica -- este controller e so pro proprio fornecedor
+// confirmar/recusar os candidatos. Adesao (passo 4.5) e um controller
+// separado (AdesaoController) -- comprador aderir precisa de um lote
+// que ele ja conhece o id (nenhum endpoint de listagem/descoberta de
+// lotes ABERTO pro comprador ainda -- lacuna conhecida, ver CLAUDE.md
+// secao 10, provavelmente resolvida quando a E5/E7 notificar o
+// casamento).
 @Controller('lotes')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('FORNECEDOR')

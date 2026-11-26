@@ -38,6 +38,9 @@
 --  10. app_service NAO consegue UPDATE/DELETE em LogAuditoria (so INSERT).
 --  11. app_definer: dono de fn_breakdown_lote (catalogo) + funcao funciona via app_comprador.
 --  12. app_auth: le Usuario, NAO le PedidoLote nem Pagamento.
+--  19. trg_pedidolote_requer_lote_aberto (E4 4.5): adesao so em lote
+--      ABERTO, rejeitada em qualquer outro estado; fn_breakdown_lote
+--      calcula cost_share proporcional e a soma bate com Lote.totalCost.
 
 BEGIN;
 
@@ -89,7 +92,7 @@ INSERT INTO "HubLogistico" (id, name, city, "fixedDispatchCost", "variableCostPe
 INSERT INTO "DisponibilidadeFornecedor" (id, "produtoId", "fornecedorId", "hubId", "quantidadeMinima", "quantidadeMaxima", "prazoMaximoEsperaDias", "createdAt") VALUES
   ('test_disp_fornecedor_2', 'test_produto_2', 'test_fornecedor_2', 'test_hub_1', 1, 10, 5, now());
 
-INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolumeM3", "createdAt") VALUES
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "createdAt") VALUES
   ('test_lote_1', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 0, now()),
   ('test_lote_2', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 0, now()),
   -- Fixtures da Avaliacao verificada (E4, migration 20261112140512): o
@@ -108,12 +111,22 @@ INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolu
 
 INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade", "costShare") VALUES
   ('test_pedido_a', 'test_lote_1', 'test_comprador_a', 5.0, 123.45),
-  ('test_pedido_b', 'test_lote_1', 'test_comprador_b', 7.0, 234.56),
+  ('test_pedido_b', 'test_lote_1', 'test_comprador_b', 7.0, 234.56);
+
+-- trg_pedidolote_requer_lote_aberto (E4 passo 4.5) exige lote ABERTO no
+-- momento do INSERT -- os lotes abaixo ja nascem ENTREGUE (fixture pula
+-- direto pro estado terminal, sem passar pela adesao real em ABERTO).
+-- Desabilitado so pra este bloco, mesmo espirito de INSERT direto com
+-- status=ENTREGUE ja bypassar fn_lote_valida_transicao (que so guarda
+-- UPDATE, nunca INSERT).
+ALTER TABLE "PedidoLote" DISABLE TRIGGER trg_pedidolote_requer_lote_aberto;
+INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade", "costShare") VALUES
   ('test_pedido_entregue_a', 'test_lote_entregue_a', 'test_comprador_a', 1.0, 10.0),
   ('test_pedido_entregue_b', 'test_lote_entregue_b', 'test_comprador_b', 1.0, 10.0),
   ('test_pedido_entregue_c', 'test_lote_entregue_c', 'test_comprador_a', 1.0, 10.0),
   ('test_pedido_entregue_d', 'test_lote_entregue_d', 'test_comprador_a', 1.0, 10.0),
   ('test_pedido_entregue_e', 'test_lote_entregue_e', 'test_comprador_a', 1.0, 10.0);
+ALTER TABLE "PedidoLote" ENABLE TRIGGER trg_pedidolote_requer_lote_aberto;
 
 INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating, "createdAt") VALUES
   ('test_avaliacao_a', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_a', 5, now()),
@@ -222,7 +235,13 @@ $$;
 RESET ROLE;
 RESET app.comprador_id;
 
--- --- Caso 4: fn_breakdown_lote (E1, revisado no PR #1) ---------------------
+-- --- Caso 4: fn_breakdown_lote (E1, revisado no PR #1; cost_share agora
+-- calculado ao vivo a partir de Lote.totalCost desde o passo 4.5 -- nao
+-- mais o valor armazenado em PedidoLote.costShare, ver migration
+-- 20261126150000) -------------------------------------------------------
+-- test_pedido_a (quantidade=5) + test_pedido_b (quantidade=7) = 12;
+-- totalCost=120 -> cost_share_a=50, cost_share_b=70.
+UPDATE "Lote" SET "totalCost" = 120 WHERE id = 'test_lote_1';
 
 SET LOCAL ROLE app_comprador;
 DO $$
@@ -260,7 +279,7 @@ BEGIN
   FOR linha IN SELECT * FROM fn_breakdown_lote('test_lote_1') LOOP
     total_linhas := total_linhas + 1;
     IF linha.comprador_id = 'test_comprador_a'
-       AND linha.quantidade = 5.0 AND linha.cost_share = 123.45 THEN
+       AND linha.quantidade = 5.0 AND linha.cost_share = 50 THEN
       minha_linha_ok := true;
     END IF;
     IF linha.comprador_id = 'test_comprador_b' THEN
@@ -580,15 +599,19 @@ RESET ROLE;
 -- Fixtures como postgres: lotes CANCELADO com cada motivo, pra testar qual
 -- libera avaliacao (so FORNECEDOR_NAO_DESPACHOU) e qual nao.
 
-INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolumeM3", "motivoCancelamento", "createdAt") VALUES
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "motivoCancelamento", "createdAt") VALUES
   ('test_lote_cancel_nd', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_NAO_DESPACHOU', now()),
   ('test_lote_cancel_recusou', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_RECUSOU', now()),
   ('test_lote_cancel_exp', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'EXPIRACAO_SEM_CONFIRMACAO', now());
 
+-- Mesmo motivo do bloco de test_pedido_entregue_* acima: estes lotes ja
+-- nascem CANCELADO, nunca passaram por ABERTO de verdade.
+ALTER TABLE "PedidoLote" DISABLE TRIGGER trg_pedidolote_requer_lote_aberto;
 INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade") VALUES
   ('test_pedido_cancel_nd', 'test_lote_cancel_nd', 'test_comprador_a', 1.0),
   ('test_pedido_cancel_recusou', 'test_lote_cancel_recusou', 'test_comprador_a', 1.0),
   ('test_pedido_cancel_exp', 'test_lote_cancel_exp', 'test_comprador_a', 1.0);
+ALTER TABLE "PedidoLote" ENABLE TRIGGER trg_pedidolote_requer_lote_aberto;
 
 SET LOCAL ROLE app_comprador;
 SET LOCAL app.comprador_id = 'test_comprador_a';
@@ -909,7 +932,7 @@ $$;
 -- Fixtures como postgres: um lote CANDIDATO por fornecedor (1 e 2), pra
 -- testar isolamento + confirmar/recusar + o trigger de transicao.
 
-INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalVolumeM3", "createdAt") VALUES
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "createdAt") VALUES
   ('test_lote_candidato_f1', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANDIDATO', 0, now()),
   ('test_lote_candidato_f2', 'test_produto_2', 'test_fornecedor_2', 'test_hub_1', 'CANDIDATO', 0, now());
 
@@ -985,6 +1008,78 @@ BEGIN
   PERFORM pg_temp.registrar('caso 18e: fornecedor 2 recusa o proprio lote CANDIDATO (CANCELADO, FORNECEDOR_RECUSOU)', cnt = 1);
 
   RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 19: adesao (PedidoLote) so em lote ABERTO + rateio (E4 4.5) ------
+-- Reusa test_lote_candidato_f1 (ABERTO desde o caso 18b) e
+-- test_lote_candidato_f2 (CANCELADO desde o caso 18e).
+
+UPDATE "Lote" SET "totalCost" = 90 WHERE id = 'test_lote_candidato_f1';
+
+DO $$
+DECLARE
+  falhou boolean := false;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
+  VALUES ('test_pedido_adesao_a', 'test_lote_candidato_f1', 'test_comprador_a', 20.0);
+  PERFORM pg_temp.registrar('caso 19a: comprador adere a lote ABERTO', true);
+
+  BEGIN
+    INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
+    VALUES ('test_pedido_adesao_bloqueado', 'test_lote_candidato_f2', 'test_comprador_a', 5.0);
+  EXCEPTION WHEN OTHERS THEN
+    falhou := true;
+  END;
+  PERFORM pg_temp.registrar('caso 19b: trigger rejeita adesao em lote que nao esta ABERTO (CANCELADO)', falhou);
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_b';
+  INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
+  VALUES ('test_pedido_adesao_b', 'test_lote_candidato_f1', 'test_comprador_b', 10.0);
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  linha    record;
+  minha_ok boolean := false;
+  outro_ok boolean := false;
+  soma     numeric := 0;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  FOR linha IN SELECT * FROM fn_breakdown_lote('test_lote_candidato_f1') LOOP
+    soma := soma + linha.cost_share;
+    IF linha.comprador_id = 'test_comprador_a' AND linha.cost_share = 60 THEN
+      minha_ok := true;
+    END IF;
+    IF linha.comprador_id IS NULL AND linha.cost_share = 30 THEN
+      outro_ok := true;
+    END IF;
+  END LOOP;
+
+  PERFORM pg_temp.registrar(
+    'caso 19c: fn_breakdown_lote calcula cost_share proporcional (60/30) e soma = totalCost',
+    minha_ok AND outro_ok AND soma = 90,
+    format('soma=%s', soma)
+  );
+
+  RESET app.comprador_id;
   RESET ROLE;
 END
 $$;

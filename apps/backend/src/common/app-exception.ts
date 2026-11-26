@@ -12,7 +12,9 @@ export type ErrorCode =
   | 'RECURSO_NAO_ENCONTRADO'
   | 'RECURSO_EM_USO'
   | 'DISPONIBILIDADE_JA_EXISTE'
-  | 'TRANSICAO_INVALIDA';
+  | 'TRANSICAO_INVALIDA'
+  | 'LOTE_JA_FECHADO'
+  | 'COMPRADOR_JA_ADERIU';
 
 export class AppException extends HttpException {
   constructor(

@@ -279,7 +279,12 @@ model Lote {
   hubId              String
   hub                HubLogistico        @relation(fields: [hubId], references: [id])
   status             StatusLote          @default(ABERTO)
-  totalVolumeM3      Float               @default(0)
+  // D-C (unidades comerciais): agregado em unidadeComercial do Produto do
+  // lote, nao m3 direto (renomeado de totalVolumeM3 no passo 4.5) -- ainda
+  // sem nada que o mantenha (nenhum trigger/servico escreve aqui hoje);
+  // manutencao do agregado + checagem contra HubLogistico.capacityM3 ficam
+  // para a E5 (job de casamento), ver CLAUDE.md secao 10 (lacunas conhecidas).
+  totalQuantidade    Decimal             @default(0)
   totalCost          Float? // preenchido quando o lote fecha (custo fixo + variavel do hub)
   dispatchDate       DateTime?
   motivoCancelamento MotivoCancelamento? // so preenchido quando status = CANCELADO

@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { PrismaClient } from '@prisma/client';
+import * as argon2 from 'argon2';
 import { AppModule } from '../src/app.module';
 
 const PREFIXO_TESTE = `e2e-lotes-${Date.now()}`;
@@ -55,6 +56,9 @@ describe('LotesModule (e2e)', () => {
   });
 
   afterAll(async () => {
+    // PedidoLote_loteId_fkey e ON DELETE RESTRICT -- precisa sumir antes
+    // do Lote, senao o deleteMany abaixo falha com violacao de FK.
+    await admin.pedidoLote.deleteMany({ where: { lote: { hubId } } });
     await admin.lote.deleteMany({ where: { hubId } });
     await admin.intencaoCompra.deleteMany({
       where: { comprador: { email: { contains: PREFIXO_TESTE } } },
@@ -100,6 +104,23 @@ describe('LotesModule (e2e)', () => {
       .post('/auth/cadastro/comprador')
       .send({ name: `Comprador ${sufixo}`, document: `doc-${PREFIXO_TESTE}-${sufixo}`, email, senha: 'senha12345' })
       .expect(201);
+
+    const login = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email, senha: 'senha12345' })
+      .expect(201);
+
+    return login.body as { accessToken: string; refreshToken: string };
+  }
+
+  // Sem /auth/cadastro/admin (admin nao e auto-cadastro) -- fixture
+  // direto via admin (DIRECT_URL), mesmo padrao de HubLogistico/Lote
+  // CANDIDATO ("sem escrita via API").
+  async function cadastrarAdminEFazerLogin(sufixo: string) {
+    const email = emailDe(sufixo);
+    await admin.usuario.create({
+      data: { email, passwordHash: await argon2.hash('senha12345'), role: 'ADMIN' },
+    });
 
     const login = await request(app.getHttpServer())
       .post('/auth/login')
@@ -394,6 +415,214 @@ describe('LotesModule (e2e)', () => {
       const idsDeF = await admin.lote.findMany({ where: { fornecedorId: fornecedorF.fornecedorId } });
       const idsDeFSet = new Set(idsDeF.map((l) => l.id));
       expect(listaE.body.items.some((l: { id: string }) => idsDeFSet.has(l.id))).toBe(false);
+    });
+  });
+
+  describe('Adesao e rateio (passo 4.5)', () => {
+    async function criarProdutoDoFornecedor(fornecedor: { accessToken: string }, nome: string) {
+      const resposta = await request(app.getHttpServer())
+        .post('/produtos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({
+          name: nome,
+          precoPorUnidade: 10,
+          unidadeComercial: 'saco 50kg',
+          pesoPorUnidadeKg: 50,
+          volumePorUnidadeM3: 0.04,
+        })
+        .expect(201);
+      return resposta.body.id as string;
+    }
+
+    async function criarLoteAberto(
+      produtoId: string,
+      fornecedorId: string,
+      overrides: Record<string, unknown> = {},
+    ) {
+      const lote = await admin.lote.create({
+        data: { produtoId, fornecedorId, hubId, status: 'ABERTO', ...overrides },
+      });
+      return lote.id as string;
+    }
+
+    it('POST /lotes/:id/aderir sem token -> 401 NAO_AUTENTICADO', async () => {
+      const resposta = await request(app.getHttpServer())
+        .post('/lotes/qualquer-id/aderir')
+        .send({ quantidade: 10 })
+        .expect(401);
+      expect(resposta.body.error.code).toBe('NAO_AUTENTICADO');
+    });
+
+    it('FORNECEDOR autenticado nao pode aderir -> 403 SEM_PERMISSAO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('aderir-sem-permissao');
+      const resposta = await request(app.getHttpServer())
+        .post('/lotes/qualquer-id/aderir')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
+    });
+
+    it('comprador adere a lote ABERTO -- 201, PedidoLote criado', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('aderir-a-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('aderir-a-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto aderir A');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+      expect(resposta.body.quantidade).toBe(10);
+      expect(resposta.body.loteId).toBe(loteId);
+    });
+
+    it('payload invalido (quantidade negativa) -> 400 VALIDACAO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('aderir-validacao-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('aderir-validacao-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto aderir validacao');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: -5 })
+        .expect(400);
+      expect(resposta.body.error.code).toBe('VALIDACAO');
+    });
+
+    it('aderir duas vezes ao mesmo lote -- segunda tentativa 409 COMPRADOR_JA_ADERIU', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('aderir-b-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('aderir-b-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto aderir B');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 5 })
+        .expect(409);
+      expect(resposta.body.error.code).toBe('COMPRADOR_JA_ADERIU');
+    });
+
+    it('aderir a lote que nao esta ABERTO (CANDIDATO) -- 409 LOTE_JA_FECHADO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('aderir-c-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('aderir-c-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto aderir C');
+      const loteId = await admin.lote
+        .create({ data: { produtoId: produto, fornecedorId: fornecedor.fornecedorId, hubId, status: 'CANDIDATO' } })
+        .then((l) => l.id);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(409);
+      expect(resposta.body.error.code).toBe('LOTE_JA_FECHADO');
+    });
+
+    it('GET /lotes/:id/breakdown -- comprador participante ve a propria linha identificada, demais anonimizadas, soma = totalCost', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('breakdown-a');
+      const compradorX = await cadastrarCompradorEFazerLogin('breakdown-a-x');
+      const compradorY = await cadastrarCompradorEFazerLogin('breakdown-a-y');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto breakdown A');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId, { totalCost: 90 });
+
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .send({ quantidade: 20 })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorY.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/breakdown`)
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .expect(200);
+
+      expect(resposta.body.minhaLinha).toEqual({ quantidade: 20, volumeM3: 0.8, costShare: 60 });
+      expect(resposta.body.outrosParticipantes).toEqual([{ quantidade: 10, volumeM3: 0.4, costShare: 30 }]);
+      const somaCostShare =
+        resposta.body.minhaLinha.costShare +
+        resposta.body.outrosParticipantes.reduce((acc: number, p: { costShare: number }) => acc + p.costShare, 0);
+      expect(somaCostShare).toBeCloseTo(90);
+    });
+
+    it('GET /lotes/:id/breakdown -- comprador que nao participa -- 404 RECURSO_NAO_ENCONTRADO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('breakdown-b');
+      const participante = await cadastrarCompradorEFazerLogin('breakdown-b-participante');
+      const estranho = await cadastrarCompradorEFazerLogin('breakdown-b-estranho');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto breakdown B');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId, { totalCost: 50 });
+
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${participante.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/breakdown`)
+        .set('Authorization', `Bearer ${estranho.accessToken}`)
+        .expect(404);
+      expect(resposta.body.error.code).toBe('RECURSO_NAO_ENCONTRADO');
+    });
+
+    it('GET /admin/lotes/:id/breakdown -- admin ve todos os participantes identificados, soma = totalCost', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('breakdown-admin');
+      const compradorX = await cadastrarCompradorEFazerLogin('breakdown-admin-x');
+      const compradorY = await cadastrarCompradorEFazerLogin('breakdown-admin-y');
+      const adminUsuario = await cadastrarAdminEFazerLogin('breakdown-admin-raiz');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto breakdown admin');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId, { totalCost: 90 });
+
+      const pedidoX = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .send({ quantidade: 20 })
+        .expect(201);
+      const pedidoY = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorY.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      const resposta = await request(app.getHttpServer())
+        .get(`/admin/lotes/${loteId}/breakdown`)
+        .set('Authorization', `Bearer ${adminUsuario.accessToken}`)
+        .expect(200);
+
+      expect(resposta.body.participantes).toEqual(
+        expect.arrayContaining([
+          { compradorId: pedidoX.body.compradorId, quantidade: 20, volumeM3: 0.8, costShare: 60 },
+          { compradorId: pedidoY.body.compradorId, quantidade: 10, volumeM3: 0.4, costShare: 30 },
+        ]),
+      );
+      const somaCostShare = resposta.body.participantes.reduce(
+        (acc: number, p: { costShare: number }) => acc + p.costShare,
+        0,
+      );
+      expect(somaCostShare).toBeCloseTo(90);
+    });
+
+    it('COMPRADOR autenticado nao pode acessar rota de admin -- 403 SEM_PERMISSAO', async () => {
+      const comprador = await cadastrarCompradorEFazerLogin('breakdown-admin-sem-permissao');
+      const resposta = await request(app.getHttpServer())
+        .get('/admin/lotes/qualquer-id/breakdown')
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
     });
   });
 });

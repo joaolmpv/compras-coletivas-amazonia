@@ -1,0 +1,120 @@
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { DbContextService } from '../common/db-context.service';
+import { AppException } from '../common/app-exception';
+import type { AderirLoteDto } from './dto/pedido-lote.dto';
+
+type LinhaBreakdown = {
+  comprador_id: string | null;
+  quantidade: number;
+  volume_m3: number;
+  cost_share: number | null;
+};
+
+/** Adesao do comprador (PedidoLote) e leitura do proprio rateio
+ * (fn_breakdown_lote) -- E4 passo 4.5. Controller separado de
+ * LotesController (fornecedor) porque @DbRoleMeta e fixo por rota: esta
+ * aqui sempre roda como app_comprador. */
+@Injectable()
+export class AdesaoService {
+  constructor(@Inject(DbContextService) private readonly dbContext: DbContextService) {}
+
+  /** O WHERE do UPDATE/CREATE nao restringe por identidade -- quem faz
+   * isso e a RLS (lote_select_authenticated pro SELECT abaixo,
+   * pedidolote_own_insert pro CREATE). A checagem de "lote ABERTO" aqui,
+   * ANTES do INSERT, da um 409 limpo no caminho comum -- o trigger
+   * fn_pedidolote_requer_lote_aberto (migration 20261126150000) e a
+   * defesa estrutural pra corrida (lote mudou de estado entre o SELECT e
+   * o INSERT), mapeada pro mesmo codigo em mapErro. */
+  async aderir(compradorId: string, loteId: string, dto: AderirLoteDto) {
+    const tx = this.dbContext.getTx();
+    const lote = await tx.lote.findUnique({ where: { id: loteId } });
+    if (!lote) {
+      throw new AppException('RECURSO_NAO_ENCONTRADO', 'lote nao encontrado', HttpStatus.NOT_FOUND);
+    }
+    if (lote.status !== 'ABERTO') {
+      throw new AppException(
+        'LOTE_JA_FECHADO',
+        'adesao so e permitida em lote ABERTO',
+        HttpStatus.CONFLICT,
+      );
+    }
+    try {
+      return await tx.pedidoLote.create({ data: { loteId, compradorId, quantidade: dto.quantidade } });
+    } catch (err) {
+      throw this.mapErro(err);
+    }
+  }
+
+  /** fn_breakdown_lote (SECURITY DEFINER) e fail-closed: devolve 0 linhas
+   * se o comprador da sessao nao participa deste lote (ou o lote nao
+   * existe) -- tratado aqui como RECURSO_NAO_ENCONTRADO, mesmo padrao do
+   * resto do projeto pra RLS escondendo uma linha (design-backend.md
+   * secao 2.4). A propria linha vem com comprador_id = o id de quem
+   * chamou; as demais vem com comprador_id = NULL (anonimizadas). */
+  async breakdown(compradorId: string, loteId: string) {
+    const tx = this.dbContext.getTx();
+    const linhas = await tx.$queryRaw<LinhaBreakdown[]>`
+      SELECT * FROM fn_breakdown_lote(${loteId})
+    `;
+    if (linhas.length === 0) {
+      throw new AppException(
+        'RECURSO_NAO_ENCONTRADO',
+        'lote nao encontrado ou comprador nao participa deste lote',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    // So pra expor status/totalCost na resposta (OE3: comprador reproduz
+    // a conta com o total visivel) -- ja visivel via lote_select_authenticated,
+    // nao e um segundo ponto de fail-closed (fn_breakdown_lote acima ja
+    // garantiu que o comprador participa).
+    const lote = await tx.lote.findUnique({ where: { id: loteId }, select: { status: true, totalCost: true } });
+
+    const minha = linhas.find((l) => l.comprador_id === compradorId) ?? null;
+    const outras = linhas.filter((l) => l.comprador_id === null);
+
+    return {
+      loteId,
+      status: lote?.status ?? null,
+      totalCost: lote?.totalCost ?? null,
+      minhaLinha: minha
+        ? { quantidade: minha.quantidade, volumeM3: minha.volume_m3, costShare: minha.cost_share }
+        : null,
+      outrosParticipantes: outras.map((l) => ({
+        quantidade: l.quantidade,
+        volumeM3: l.volume_m3,
+        costShare: l.cost_share,
+      })),
+    };
+  }
+
+  private mapErro(err: unknown): AppException {
+    if (err instanceof Prisma.PrismaClientKnownRequestError) {
+      if (err.code === 'P2025') {
+        return new AppException('RECURSO_NAO_ENCONTRADO', 'lote nao encontrado', HttpStatus.NOT_FOUND);
+      }
+      if (err.code === 'P2002') {
+        return new AppException(
+          'COMPRADOR_JA_ADERIU',
+          'comprador ja aderiu a este lote',
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+    // Corrida: trigger fn_pedidolote_requer_lote_aberto rejeitou entre o
+    // SELECT e o INSERT (lote deixou de estar ABERTO no meio do caminho) --
+    // mesma situacao de LotesService.mapErro com fn_lote_valida_transicao.
+    if (
+      err instanceof Prisma.PrismaClientUnknownRequestError &&
+      err.message.includes('adesao (PedidoLote) so e permitida em lote ABERTO')
+    ) {
+      return new AppException(
+        'LOTE_JA_FECHADO',
+        'adesao so e permitida em lote ABERTO',
+        HttpStatus.CONFLICT,
+      );
+    }
+    throw err;
+  }
+}

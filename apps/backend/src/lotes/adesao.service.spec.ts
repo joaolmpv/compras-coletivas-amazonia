@@ -1,0 +1,125 @@
+import { AdesaoService } from './adesao.service';
+import { DbContextService } from '../common/db-context.service';
+import { Prisma } from '@prisma/client';
+
+function buildTxMock() {
+  return {
+    lote: { findUnique: jest.fn() },
+    pedidoLote: { create: jest.fn() },
+    $queryRaw: jest.fn(),
+  };
+}
+
+function p2025() {
+  return new Prisma.PrismaClientKnownRequestError('nao encontrado', { code: 'P2025', clientVersion: '6.19.3' });
+}
+
+function p2002() {
+  return new Prisma.PrismaClientKnownRequestError('unique violation', { code: 'P2002', clientVersion: '6.19.3' });
+}
+
+function loteNaoAberto() {
+  return new Prisma.PrismaClientUnknownRequestError(
+    'adesao (PedidoLote) so e permitida em lote ABERTO (status atual: CANCELADO)',
+    { clientVersion: '6.19.3' },
+  );
+}
+
+describe('AdesaoService', () => {
+  let tx: ReturnType<typeof buildTxMock>;
+  let service: AdesaoService;
+
+  beforeEach(() => {
+    tx = buildTxMock();
+    const dbContext = new DbContextService();
+    dbContext.tx = tx as never;
+    service = new AdesaoService(dbContext);
+  });
+
+  describe('aderir', () => {
+    it('cria o PedidoLote quando o lote esta ABERTO', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
+      tx.pedidoLote.create.mockResolvedValue({ id: 'pl1', loteId: 'l1', compradorId: 'c1', quantidade: 10 });
+
+      const resultado = await service.aderir('c1', 'l1', { quantidade: 10 });
+
+      expect(resultado).toEqual({ id: 'pl1', loteId: 'l1', compradorId: 'c1', quantidade: 10 });
+      expect(tx.pedidoLote.create).toHaveBeenCalledWith({
+        data: { loteId: 'l1', compradorId: 'c1', quantidade: 10 },
+      });
+    });
+
+    it('rejeita com RECURSO_NAO_ENCONTRADO quando o lote nao existe', async () => {
+      tx.lote.findUnique.mockResolvedValue(null);
+      await expect(service.aderir('c1', 'l-inexistente', { quantidade: 10 })).rejects.toMatchObject({
+        code: 'RECURSO_NAO_ENCONTRADO',
+      });
+      expect(tx.pedidoLote.create).not.toHaveBeenCalled();
+    });
+
+    it('rejeita com LOTE_JA_FECHADO (sem nem tentar o INSERT) quando o lote nao esta ABERTO', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+        code: 'LOTE_JA_FECHADO',
+      });
+      expect(tx.pedidoLote.create).not.toHaveBeenCalled();
+    });
+
+    it('mapeia P2025 do INSERT (corrida) para RECURSO_NAO_ENCONTRADO', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
+      tx.pedidoLote.create.mockRejectedValue(p2025());
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+        code: 'RECURSO_NAO_ENCONTRADO',
+      });
+    });
+
+    it('mapeia P2002 (unique loteId+compradorId) para COMPRADOR_JA_ADERIU', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
+      tx.pedidoLote.create.mockRejectedValue(p2002());
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+        code: 'COMPRADOR_JA_ADERIU',
+      });
+    });
+
+    it('mapeia rejeicao do trigger (corrida: lote fechou entre o check e o insert) para LOTE_JA_FECHADO', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
+      tx.pedidoLote.create.mockRejectedValue(loteNaoAberto());
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+        code: 'LOTE_JA_FECHADO',
+      });
+    });
+
+    it('propaga erros que nao sao mapeados', async () => {
+      tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
+      tx.pedidoLote.create.mockRejectedValue(new Error('boom'));
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toThrow('boom');
+    });
+  });
+
+  describe('breakdown', () => {
+    it('separa a propria linha (identificada) das demais (anonimizadas)', async () => {
+      tx.$queryRaw.mockResolvedValue([
+        { comprador_id: 'c1', quantidade: 10, volume_m3: 2, cost_share: 50 },
+        { comprador_id: null, quantidade: 5, volume_m3: 1, cost_share: 25 },
+      ]);
+      tx.lote.findUnique.mockResolvedValue({ status: 'ABERTO', totalCost: 75 });
+
+      const resultado = await service.breakdown('c1', 'l1');
+
+      expect(resultado).toEqual({
+        loteId: 'l1',
+        status: 'ABERTO',
+        totalCost: 75,
+        minhaLinha: { quantidade: 10, volumeM3: 2, costShare: 50 },
+        outrosParticipantes: [{ quantidade: 5, volumeM3: 1, costShare: 25 }],
+      });
+    });
+
+    it('rejeita com RECURSO_NAO_ENCONTRADO quando fn_breakdown_lote nao devolve linhas (lote inexistente ou comprador nao participa)', async () => {
+      tx.$queryRaw.mockResolvedValue([]);
+      await expect(service.breakdown('c1', 'l-de-outro-comprador')).rejects.toMatchObject({
+        code: 'RECURSO_NAO_ENCONTRADO',
+      });
+    });
+  });
+});
