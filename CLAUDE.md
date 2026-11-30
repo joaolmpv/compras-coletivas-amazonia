@@ -136,7 +136,19 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - ✅ Cobertura ≥70% nos novos módulos (`lotes` 93,96%)
 - ✅ Checkpoint final (passo 4.7): `migrate diff --exit-code = 0`, 176 unit + 75 e2e + 73 test:rls passando
 
-**E4 encerrada.** Próxima etapa: OE1 v4 / E5 (job de casamento) — ver roadmap seção 7, semana 2.
+**E4 encerrada.**
+
+### ✅ E5 — Job de casamento (branch: `feature/be-e5-matching`)
+- `Produto.categoria` (enum `GERAL`/`PERECIVEL`/`SENSIVEL`/`ALTO_VALOR`, default `GERAL`, exposto opcional no DTO de criação/atualização) condiciona a regra de match
+- `CasamentoService.executar()`: cruza `IntencaoCompra` ATIVA x `DisponibilidadeFornecedor` vigente (mesmo produtoId x hubId); viável quando a soma das quantidades ≥ `quantidadeMinima` (dobrada pra `ALTO_VALOR`); `PERECIVEL` só soma intenções recentes (janela configurável); `SENSIVEL` exige `documentacaoSimulada=true` + `DocumentoSimulado` gerado na mesma transação (trigger `fn_lote_sensivel_requer_documentacao`)
+- **Capacidade do hub respeitada** (`HubLogistico.capacityM3`): candidatos do mesmo hub disputam o mesmo espaço — aceita em ordem de prioridade (reputação do fornecedor ≥ limiar, depois menor desperdício) enquanto couber; resolve a lacuna que estava registrada desde o passo 4.5
+- Roda via `@Cron(EVERY_HOUR)` e via `POST /admin/casamento/executar` (disparo manual) — transação própria (`SET LOCAL ROLE app_service`), mesmo padrão de `AuthService.revogarFamiliaIndependente`
+- `test:rls`: 73 → 81 casos (21a–21h)
+- 193 unit + 82 e2e passando; cobertura `casamento` 92,07%; `migrate diff --exit-code = 0`
+
+**Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) continua **fora** do escopo deste job — ver seção 10.
+
+Próxima etapa: OE1 v4 / F1 (frontend) — ver roadmap seção 7, semana 2/3.
 
 ---
 
@@ -227,11 +239,14 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - Análise de sensibilidade: variação de parâmetros-chave (população, gerações, Pc, Pm)
 - Registrar tudo em `resultados/v4/`
 
-**E5 — Job de casamento** (branch: `feature/be-e5-matching`)
-- Serviço que cruza `IntencaoCompra` ativas × `DisponibilidadeFornecedor` vigentes
-- Cria `Lote` como `CANDIDATO` quando casamento encontrado
-- Executado como cron job (a cada hora ou manualmente para demo)
-- Testes de casamento com cenários: perfeito, parcial, sem match
+**E5 — Job de casamento** ✅ concluído, escopo ampliado a pedido do usuário em 28/11/2026 (commits `17101cf`, `3a447e0`)
+- Serviço que cruza `IntencaoCompra` ativas × `DisponibilidadeFornecedor` vigentes (mesmo produtoId × hubId)
+- Cria `Lote` como `CANDIDATO` quando viável (soma das quantidades ≥ `quantidadeMinima`)
+- `Produto.categoria` condiciona a regra: `PERECIVEL` só soma intenções recentes; `SENSIVEL` exige `documentacaoSimulada` + `DocumentoSimulado` ficticio; `ALTO_VALOR` dobra a `quantidadeMinima` efetiva
+- Seleção limitada pela capacidade do hub (`HubLogistico.capacityM3`) quando há disputa — prioriza fornecedor com reputação ≥ limiar, depois menor desperdício
+- Executado via `@Cron(EVERY_HOUR)` e via `POST /admin/casamento/executar` (manual, pra demo)
+- Testes de casamento: perfeito, parcial, sem match, por categoria (`PERECIVEL`/`SENSIVEL`/`ALTO_VALOR`) e por capacidade do hub
+- `test:rls`: 73 → 81 casos (21a–21h)
 
 **F1 — Frontend: autenticação e catálogo** (branch: `feature/fe-f1-auth-catalogo`)
 - Next.js 14 App Router, SSR
@@ -339,8 +354,9 @@ docs/
 - Casos 18a–18e + 11c: `Lote` CANDIDATO/confirmação (E4 passo 4.4)
 - Casos 19a–19c: adesão/rateio (E4 passo 4.5)
 - Casos 20a–20f: `Pagamento`/`Repasse` (E4 passo 4.6)
-- Total atual: **73/73 passando** (`rls-isolation.sql`) + todos os casos de `rls-app-backend.sql`
-- Próximos casos: conforme entidades novas da E5
+- Casos 21a–21h: job de casamento (E5) — grants `app_service`, trigger `fn_lote_sensivel_requer_documentacao`, `DocumentoSimulado`
+- Total atual: **81/81 passando** (`rls-isolation.sql`) + todos os casos de `rls-app-backend.sql`
+- Próximos casos: conforme entidades novas das próximas etapas
 
 ### Cobertura mínima
 | Módulo | Mínimo |
@@ -348,8 +364,8 @@ docs/
 | auth | 70% (atual: 86%) |
 | common | 70% (atual: 88%) |
 | catálogo | 70% (atual: 92%) |
-| lotes (E4) | 70% |
-| casamento (E5) | 70% |
+| lotes (E4) | 70% (atual: 93,96%) |
+| casamento (E5) | 70% (atual: 92,07%) |
 | reputacao (OE4) | 70% |
 
 ---
@@ -360,9 +376,10 @@ docs/
 |--------|-------|
 | Hash encadeado em LogAuditoria (quem calcula?) | E6 |
 | `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
-| `Lote.totalQuantidade` nunca mantido (nenhum trigger/serviço atualiza o agregado) nem checado contra `HubLogistico.capacityM3` — decisão explícita de 26/11/2026 (passo 4.5): adiado porque o job de casamento (E5) já precisa cruzar volume com capacidade pra formar o lote | E5 |
-| Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda | E5 (casamento) / E7 (SSE) |
-| Escrow completo (`Lote` ganhar `FECHADO`/`DESPACHADO`/`ENTREGUE` no trigger de transição; `Pagamento`/`Repasse` criados de verdade) — passo 4.6 ficou só com RLS/leitura nas tabelas já existentes. **Decisões de produto resolvidas em 26/11/2026, desbloqueando a implementação:** (1) lote `FECHADO` é transição irreversível — não pode ser cancelado (só `ABERTO` pode); (2) `Pagamento` nasce na **adesão** (não no despacho), já em `RETIDO` — comprador pré-paga ao aderir, não depois do fechamento/despacho | E5 |
+| ~~`Lote.totalQuantidade` nunca mantido / capacidade do hub nunca checada~~ — **resolvido em 28/11/2026**: `CasamentoService` (E5) seta `totalQuantidade` na criação e respeita `HubLogistico.capacityM3` na seleção de candidatos (prioriza por reputação do fornecedor, depois menor desperdício) | — |
+| Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda. O job de casamento (E5) cria o `CANDIDATO`, mas não notifica ninguém | E7 (SSE) |
+| Escrow completo (`Lote` ganhar `FECHADO`/`DESPACHADO`/`ENTREGUE` no trigger de transição; `Pagamento`/`Repasse` criados de verdade) — **ainda não implementado**: a E5 (job de casamento) concluiu só a formação do `CANDIDATO`, não tocou nesses estados. Decisões de produto já resolvidas em 26/11/2026 (lote `FECHADO` é irreversível; `Pagamento` nasce `RETIDO` na adesão), prontas pra quando essa etapa for agendada | a definir |
+| `PERECIVEL_JANELA_DIAS` (7), `ALTO_VALOR_FATOR_QUANTIDADE_MINIMA` (2) e `REPUTACAO_PREFERENCIAL_MINIMA` (4) são constantes fixas em `src/casamento/casamento.constants.ts` (decisão explícita do usuário em 28/11/2026: configuráveis no código, não no banco) — sem painel/endpoint pra ajustar em runtime | — |
 | Acréscimos ao TCC: resultados v4, concorrência E4, usabilidade OE3, Pearson OE4 | Preencher após experimentos |
 
 ---
@@ -397,4 +414,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 26/11/2026 — E4 encerrada (passo 4.7, checkpoint final). Próxima etapa: OE1 v4 / E5 (job de casamento), aguardando aprovação explícita antes de começar*
+*Última atualização: 28/11/2026 — E5 (job de casamento) concluída, escopo ampliado a pedido do usuário (categoria de produto, documentação simulada, capacidade do hub). Próxima etapa: OE1 v4 / F1 (frontend), aguardando aprovação explícita antes de começar*

@@ -14,13 +14,13 @@
 | E1 — Migrations, RLS, roles, LogAuditoria | `main`/`dev` | 46/46 casos RLS |
 | E2 — Autenticação JWT + refresh + argon2id | `feature/be-e2-auth` | auth 86%, common 88% |
 | E3 — Catálogo (Produto, Fornecedor, Hub, Disponibilidade) | `feature/be-e3-catalogo` | catálogo ~92% |
+| E4 — Lotes, intenção, adesão, rateio, pagamento | `feature/be-e4-lotes` | lotes 93,96% |
+| E5 — Job de casamento | `feature/be-e5-matching` | casamento 92,07% |
 | OE1 v1–v3 — AG (NSGA-II, 30 instâncias pareadas) | `feature/oe1-v3` | experimento executado |
 
 ### 🔄 Em andamento
 
-| Etapa | Branch | Situação |
-|-------|--------|----------|
-| E4 — Lotes, intenção, adesão, rateio, pagamento | `feature/be-e4-lotes` | ✅ concluída (26/11/2026) |
+Nenhuma etapa em andamento agora — próxima (OE1 v4 e/ou F1) aguarda aprovação explícita.
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -40,7 +40,22 @@
 - ✅ RLS + leitura em `Pagamento`/`Repasse`, escopo reduzido (commit `90f8bd0`) — `test:rls` 67 → 73 casos
 - ✅ Checkpoint final (passo 4.7): `migrate diff --exit-code = 0`, 176 unit + 75 e2e + 73 test:rls, lint limpo, cobertura `lotes` 93,96%
 
-**E4 encerrada.** Próxima etapa: OE1 v4 / E5 (job de casamento) — aguardando aprovação explícita antes de começar.
+**E4 encerrada.**
+
+### E5 — O que já foi feito (branch `feature/be-e5-matching`, 28/11/2026)
+**Escopo ampliado a pedido do usuário**: além do cruzamento básico `IntencaoCompra` x `DisponibilidadeFornecedor` do roadmap original, o job passou a considerar categoria do produto, documentação simulada (compras sensíveis) e capacidade do hub.
+
+- ✅ `Produto.categoria` (enum `GERAL`/`PERECIVEL`/`SENSIVEL`/`ALTO_VALOR`, default `GERAL`) + exposto opcional no DTO de criação/atualização (commit `17101cf`)
+- ✅ `Lote.documentacaoSimulada` + tabela `DocumentoSimulado` + trigger `fn_lote_sensivel_requer_documentacao` (BEFORE INSERT) — lote `SENSIVEL` só nasce `CANDIDATO` com documentação simulada gerada
+- ✅ `CasamentoService.executar()`: viabilidade por `quantidadeMinima` (dobrada pra `ALTO_VALOR`); `PERECIVEL` só soma intenções dos últimos N dias; capacidade do hub (`HubLogistico.capacityM3`) limita quantos lotes cabem na mesma rodada, com desempate por reputação do fornecedor e menor desperdício
+- ✅ `@Cron(EVERY_HOUR)` + `POST /admin/casamento/executar` (manual) — transação própria (`SET LOCAL ROLE app_service`), mesmo padrão de `AuthService.revogarFamiliaIndependente`
+- ✅ Bug real achado pelo e2e: Prisma sempre faz `INSERT ... RETURNING`, exige `GRANT SELECT` além de `INSERT` — corrigido em migration separada (commit `3a447e0`)
+- ✅ Testes: unit (193 total, `casamento` 92,07%) + e2e (82 total) + test:rls (21a-21h, 73 → 81 total)
+- ✅ `migrate diff --exit-code = 0`
+
+**Pendente (fora do escopo deste job, sem etapa definida ainda):** escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE` em `Lote`; `Pagamento`/`Repasse` reais) — decisões de produto já resolvidas (26/11/2026), só falta agendar a implementação.
+
+**E5 encerrada.** Próxima etapa: OE1 v4 / F1 (frontend) — aguardando aprovação explícita antes de começar.
 
 ---
 
@@ -116,12 +131,12 @@
 6. Atualizar `PARAMETROS.md` com errata das versões anteriores
 7. **PARAR e aguardar aprovação**
 
-#### E5 — Job de casamento (branch: `feature/be-e5-matching`)
+#### E5 — Job de casamento (branch: `feature/be-e5-matching`) ✅ concluído (28/11/2026, escopo ampliado)
 1. Serviço NestJS que cruza `IntencaoCompra` ativas × `DisponibilidadeFornecedor` vigentes
-2. Cria `Lote` como `CANDIDATO` quando casamento encontrado
-3. Executado como cron (a cada hora) ou manualmente
-4. Testes: cenários perfeito, parcial, sem match
-5. **PARAR e aguardar aprovação**
+2. Cria `Lote` como `CANDIDATO` quando viável, respeitando categoria do produto e capacidade do hub
+3. Executado via `@Cron(EVERY_HOUR)` ou `POST /admin/casamento/executar` (manual)
+4. Testes: perfeito, parcial, sem match, por categoria, por capacidade do hub (193 unit + 82 e2e + 81 test:rls)
+5. Ver detalhe completo na seção "E5 — O que já foi feito" acima
 
 #### F1 — Frontend: auth + catálogo (branch: `feature/fe-f1-auth-catalogo`)
 1. Next.js 14 App Router, SSR, TypeScript
@@ -237,4 +252,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 26/11/2026 — E4 encerrada (passo 4.7, checkpoint final). Próxima etapa: OE1 v4 / E5 (job de casamento), aguardando aprovação explícita antes de começar*
+*Última atualização: 28/11/2026 — E5 (job de casamento) concluída, escopo ampliado a pedido do usuário. Próxima etapa: OE1 v4 / F1 (frontend), aguardando aprovação explícita antes de começar*
