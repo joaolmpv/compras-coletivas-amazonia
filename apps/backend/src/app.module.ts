@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaModule } from './prisma/prisma.module';
@@ -9,9 +10,18 @@ import { HttpExceptionFilter } from './common/http-exception.filter';
 import { AuthModule } from './auth/auth.module';
 import { CatalogoModule } from './catalogo/catalogo.module';
 import { LotesModule } from './lotes/lotes.module';
+import { CasamentoModule } from './casamento/casamento.module';
 
 @Module({
-  imports: [PrismaModule, CommonModule, AuthModule, CatalogoModule, LotesModule],
+  imports: [
+    ScheduleModule.forRoot(),
+    PrismaModule,
+    CommonModule,
+    AuthModule,
+    CatalogoModule,
+    LotesModule,
+    CasamentoModule,
+  ],
   controllers: [AppController],
   providers: [
     AppService,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CategoriaProduto } from '@prisma/client';
 import { PaginacaoQuerySchema } from '../../common/pagination';
 
 export const CriarProdutoSchema = z.object({
@@ -10,6 +11,10 @@ export const CriarProdutoSchema = z.object({
   unidadeComercial: z.string().min(1),
   pesoPorUnidadeKg: z.number().positive(),
   volumePorUnidadeM3: z.number().positive(),
+  // E5 (job de casamento, 28/11/2026): opcional -- default GERAL no
+  // banco se o fornecedor nao informar. Condiciona a regra de match
+  // (CasamentoService).
+  categoria: z.nativeEnum(CategoriaProduto).optional(),
 });
 export type CriarProdutoDto = z.infer<typeof CriarProdutoSchema>;
 
@@ -21,6 +26,7 @@ export const AtualizarProdutoSchema = z
     unidadeComercial: z.string().min(1).optional(),
     pesoPorUnidadeKg: z.number().positive().optional(),
     volumePorUnidadeM3: z.number().positive().optional(),
+    categoria: z.nativeEnum(CategoriaProduto).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'informe ao menos um campo' });
 export type AtualizarProdutoDto = z.infer<typeof AtualizarProdutoSchema>;

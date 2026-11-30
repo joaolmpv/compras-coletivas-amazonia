@@ -1,0 +1,214 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import type { CategoriaProduto, Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  PERECIVEL_JANELA_DIAS,
+  ALTO_VALOR_FATOR_QUANTIDADE_MINIMA,
+  REPUTACAO_PREFERENCIAL_MINIMA,
+} from './casamento.constants';
+
+type Candidato = {
+  produtoId: string;
+  fornecedorId: string;
+  hubId: string;
+  categoria: CategoriaProduto;
+  intencaoIds: string[];
+  somaQuantidade: number;
+  quantidadeMinimaEfetiva: number;
+  volumeM3: number;
+  reputationScore: number | null;
+};
+
+export type ResultadoCasamento = {
+  lotesCriados: string[];
+  descartadosPorCapacidade: number;
+};
+
+/** D-B: cruza IntencaoCompra ATIVA x DisponibilidadeFornecedor vigente e
+ * cria Lote CANDIDATO quando viavel. Transacao PROPRIA (nao a de uma
+ * requisicao HTTP) -- mesmo padrao de AuthService.revogarFamiliaIndependente
+ * -- porque corre tanto via @Cron (sem requisicao nenhuma) quanto via
+ * disparo manual do admin. */
+@Injectable()
+export class CasamentoService {
+  private readonly logger = new Logger(CasamentoService.name);
+
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async executarAgendado(): Promise<void> {
+    const resultado = await this.executar();
+    this.logger.log(
+      `job de casamento: ${resultado.lotesCriados.length} lote(s) criado(s), ` +
+        `${resultado.descartadosPorCapacidade} candidato(s) descartado(s) por capacidade`,
+    );
+  }
+
+  async executar(): Promise<ResultadoCasamento> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+
+      const candidatos = await this.montarCandidatos(tx);
+      const { aceitos, descartados } = await this.selecionarPorCapacidade(tx, candidatos);
+
+      const lotesCriados: string[] = [];
+      for (const candidato of aceitos) {
+        lotesCriados.push(await this.criarLoteCandidato(tx, candidato));
+      }
+
+      return { lotesCriados, descartadosPorCapacidade: descartados.length };
+    });
+  }
+
+  /** Filtro obrigatorio: mesmo produtoId x mesmo hubId (via
+   * DisponibilidadeFornecedor.vigenciaFim IS NULL) x IntencaoCompra ATIVA.
+   * Regras por categoria (Produto.categoria): PERECIVEL so soma intencoes
+   * recentes; ALTO_VALOR exige o dobro da quantidadeMinima declarada. */
+  private async montarCandidatos(tx: Prisma.TransactionClient): Promise<Candidato[]> {
+    const disponibilidades = await tx.disponibilidadeFornecedor.findMany({
+      where: { vigenciaFim: null },
+      include: { produto: true, fornecedor: true },
+    });
+
+    const janelaPerecivel = new Date(Date.now() - PERECIVEL_JANELA_DIAS * 86_400_000);
+    const candidatos: Candidato[] = [];
+
+    for (const disp of disponibilidades) {
+      const intencoesElegiveis = await tx.intencaoCompra.findMany({
+        where: {
+          produtoId: disp.produtoId,
+          hubId: disp.hubId,
+          status: 'ATIVA',
+          ...(disp.produto.categoria === 'PERECIVEL' ? { createdAt: { gte: janelaPerecivel } } : {}),
+        },
+      });
+
+      if (intencoesElegiveis.length === 0) {
+        continue;
+      }
+
+      const somaQuantidade = intencoesElegiveis.reduce((acc, i) => acc + i.quantidade, 0);
+      const fatorMinima = disp.produto.categoria === 'ALTO_VALOR' ? ALTO_VALOR_FATOR_QUANTIDADE_MINIMA : 1;
+      const quantidadeMinimaEfetiva = disp.quantidadeMinima * fatorMinima;
+
+      if (somaQuantidade < quantidadeMinimaEfetiva) {
+        continue;
+      }
+
+      candidatos.push({
+        produtoId: disp.produtoId,
+        fornecedorId: disp.fornecedorId,
+        hubId: disp.hubId,
+        categoria: disp.produto.categoria,
+        intencaoIds: intencoesElegiveis.map((i) => i.id),
+        somaQuantidade,
+        quantidadeMinimaEfetiva,
+        volumeM3: somaQuantidade * disp.produto.volumePorUnidadeM3,
+        reputationScore: disp.fornecedor.reputationScore,
+      });
+    }
+
+    return candidatos;
+  }
+
+  /** Capacidade e por HubLogistico.capacityM3 -- candidatos do MESMO hub
+   * disputam o mesmo espaco. Aceita em ordem de prioridade (ver
+   * ordenarPorPrioridade) enquanto couber; o resto fica descartado nesta
+   * rodada (a IntencaoCompra continua ATIVA, tentada de novo na proxima). */
+  private async selecionarPorCapacidade(
+    tx: Prisma.TransactionClient,
+    candidatos: Candidato[],
+  ): Promise<{ aceitos: Candidato[]; descartados: Candidato[] }> {
+    if (candidatos.length === 0) {
+      return { aceitos: [], descartados: [] };
+    }
+
+    const hubIds = [...new Set(candidatos.map((c) => c.hubId))];
+    const hubs = await tx.hubLogistico.findMany({ where: { id: { in: hubIds } } });
+    const capacidadePorHub = new Map(hubs.map((h) => [h.id, h.capacityM3]));
+
+    const porHub = new Map<string, Candidato[]>();
+    for (const candidato of candidatos) {
+      const lista = porHub.get(candidato.hubId) ?? [];
+      lista.push(candidato);
+      porHub.set(candidato.hubId, lista);
+    }
+
+    const aceitos: Candidato[] = [];
+    const descartados: Candidato[] = [];
+
+    for (const [hubId, lista] of porHub) {
+      const capacidade = capacidadePorHub.get(hubId) ?? 0;
+      let usado = 0;
+      for (const candidato of this.ordenarPorPrioridade(lista)) {
+        if (usado + candidato.volumeM3 <= capacidade) {
+          aceitos.push(candidato);
+          usado += candidato.volumeM3;
+        } else {
+          descartados.push(candidato);
+        }
+      }
+    }
+
+    return { aceitos, descartados };
+  }
+
+  /** Criterio de desempate quando ha disputa pela capacidade do hub: (a)
+   * fornecedor com reputacao >= REPUTACAO_PREFERENCIAL_MINIMA entra antes
+   * (reputationScore null conta como abaixo do limiar -- OE4 ainda nao
+   * calculou nada); (b) dentro do mesmo "grupo", reputacao mais alta
+   * ainda ganha; (c) por fim, quem fica mais perto (por cima) da
+   * quantidadeMinima efetiva, pra nao desperdicar capacidade. */
+  private ordenarPorPrioridade(lista: Candidato[]): Candidato[] {
+    const acimaDoLimiar = (c: Candidato) => (c.reputationScore ?? -Infinity) >= REPUTACAO_PREFERENCIAL_MINIMA;
+    const desperdicio = (c: Candidato) => c.somaQuantidade - c.quantidadeMinimaEfetiva;
+
+    return [...lista].sort((a, b) => {
+      const prefA = acimaDoLimiar(a) ? 1 : 0;
+      const prefB = acimaDoLimiar(b) ? 1 : 0;
+      if (prefA !== prefB) return prefB - prefA;
+
+      const repA = a.reputationScore ?? -Infinity;
+      const repB = b.reputationScore ?? -Infinity;
+      if (repA !== repB) return repB - repA;
+
+      return desperdicio(a) - desperdicio(b);
+    });
+  }
+
+  /** SENSIVEL: documentacaoSimulada=true + DocumentoSimulado ficticio na
+   * MESMA transacao -- o trigger fn_lote_sensivel_requer_documentacao
+   * (BEFORE INSERT) exige isso pro lote nascer CANDIDATO. IntencaoCompra
+   * casadas viram CASADA -- nao entram em nenhuma rodada futura. */
+  private async criarLoteCandidato(tx: Prisma.TransactionClient, candidato: Candidato): Promise<string> {
+    const sensivel = candidato.categoria === 'SENSIVEL';
+
+    const lote = await tx.lote.create({
+      data: {
+        produtoId: candidato.produtoId,
+        fornecedorId: candidato.fornecedorId,
+        hubId: candidato.hubId,
+        status: 'CANDIDATO',
+        totalQuantidade: candidato.somaQuantidade,
+        documentacaoSimulada: sensivel,
+      },
+    });
+
+    if (sensivel) {
+      await tx.documentoSimulado.create({
+        data: {
+          loteId: lote.id,
+          conteudo: `Documento simulado -- lote ${lote.id} (categoria SENSIVEL, gerado automaticamente pelo job de casamento)`,
+        },
+      });
+    }
+
+    await tx.intencaoCompra.updateMany({
+      where: { id: { in: candidato.intencaoIds } },
+      data: { status: 'CASADA' },
+    });
+
+    return lote.id;
+  }
+}
