@@ -1,0 +1,26 @@
+{
+  "commit_hash": "1a1577f53de27a170c8bfc421c18f0ce8f40f95b",
+  "commit_hash_nota": "HEAD no momento da execucao -- e o commit ANTERIOR ao que adiciona estes resultados, ja que os proprios resultados ainda nao estavam commitados quando o experimento rodou.",
+  "python_version": "3.14.10 (main, Oct 26 2026, 00:00:00) [GCC 16.2.1 20260819 (Red Hat 16.2.1-2)]",
+  "bibliotecas": {
+    "deap": "1.4.4",
+    "numpy": "2.5.3",
+    "scikit-learn": "1.9.1",
+    "matplotlib": "3.11.2",
+    "scipy": "1.18.1"
+  },
+  "parametros_reusados_da_v3": {
+    "10": {
+      "m": 2,
+      "limiar_fracao": 0.5
+    },
+    "50": {
+      "m": 2,
+      "limiar_fracao": 1.0
+    },
+    "200": {
+      "m": 2,
+      "limiar_fracao": 1.0
+    }
+  }
+}

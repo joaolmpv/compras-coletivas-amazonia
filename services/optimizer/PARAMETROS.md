@@ -20,7 +20,16 @@ citável, ou está marcado como premissa (e por quê é uma premissa razoável).
 
 v1 e v2 continuam no histórico do git (commits `435a2ed` e `6ea746b`) como
 etapas da iteração — não foram apagadas nem re-executadas. v3 é a versão que
-deve ser citada no TCC como resultado do OE1.
+deve ser citada no TCC como resultado do OE1 **para a comparação base**
+(kmeans_ga vs. greedy_volume/greedy_temporal/sem_consolidacao/ag_direto).
+
+**v4 e v4.1** (D-A, 28/11–01/12/2026) tentaram tornar o limiar de fechamento
+adaptativo por segmento, pedido explícito da decisão D-A — ver seções
+dedicadas abaixo. **As duas pioraram o resultado em relação a v3**, cada
+uma por um motivo identificado e verificado (não só "não funcionou"). O
+critério do OE1 continua não atingido com nenhuma variante. v3 continua
+sendo a referência de comparação de custo entre `kmeans_ga` e as baselines;
+v4/v4.1 são a resposta (negativa, honesta) à pergunta específica de D-A.
 
 ## ERRATA — bug de seed em v1 e v2 (corrigido na v3)
 
@@ -202,9 +211,150 @@ priori para esperar que ele controle o tempo de espera, e o resultado
 medido confirma isso (ver tabela resumo): o AG produz esperas médias muito
 maiores que as duas baselines.
 
-## O que **não** foi alterado para favorecer o resultado
+## O que **não** foi alterado para favorecer o resultado (v1-v3)
 
 Os hiperparâmetros do Algoritmo Genético (`pop=80, ngen=60, cxpb=0.6, mutpb=0.3,
 tournsize=3`) são os mesmos do protótipo original (`genetic_algorithm.py`) e
 **não foram retunados** durante este experimento, conforme instrução explícita
 de não ajustar parâmetros para atingir o critério de sucesso do OE1.
+
+## v4 — limiar adaptativo por segmento como gene do AG (D-A, 28/11/2026)
+
+**Objetivo (decisão D-A)**: tornar o limiar de fechamento de lote uma
+variável de decisão do AG por segmento (rota × região × categoria de
+produto), em vez de uma política fixa — testar se isso melhora o custo em
+relação à v3.
+
+**Divergência encontrada antes de implementar, registrada em vez de
+ignorada**: o modelo de pedidos (`instancias.py`) não tem nenhum atributo de
+"categoria de produto" nem de "rota" separada do hub — só `hub` e `periodo`
+existem como dimensões categóricas. Adotado **segmento = (hub, periodo)**
+(cobre região e janela sazonal, as duas dimensões de D-A que de fato existem
+no modelo); "categoria de produto" fica como lacuna não implementada, não
+foi inventado um atributo sem fonte só para completar a sigla. O AG também
+não tinha, antes da v4, nenhum conceito de "limiar de fechamento" — isso só
+existia na baseline `greedy_volume`. Tornar isso uma "decisão do AG" exigiu
+desenhar um mecanismo novo, não só traduzir o que já existia.
+
+**Mecanismo implementado**: cromossomo expandido — `[genes de atribuição
+(um por cluster, como sempre) | genes de limiar (um por segmento, 6 no
+total, reais, em [0.5, 1.0] -- mesma faixa de `LIMIAR_VOLUME_FRACOES_CANDIDATAS`
+usada no ajuste do `greedy_volume`, de propósito, para não dar ao AG um
+espaço de busca maior só por causa da faixa do gene]`. Lote abaixo do limiar
+adaptativo do seu segmento soma uma penalidade de subutilização =
+`HUB_CUSTO_FIXO_DESPACHO[hub] * fração_vazia` (reaproveita um parâmetro que
+já tem fonte, sem introduzir peso novo sem justificativa). Crossover/mutação
+aplicados separadamente por tipo de gene (`cxTwoPoint`+`mutUniformInt` na
+atribuição, `cxBlend`+`mutGaussian` recortado em [0.5,1.0] no limiar) —
+implementado em `estrategias.py` (`estrategia_kmeans_ga_adaptativo` e
+funções `_mate_adaptativo`/`_mutate_adaptativo`/`custo_total_particao_v4`),
+nunca alterando `_rodar_ga_nsga2` (v3).
+
+**m e `limiar_fracao` (greedy_volume) reusados da v3** (tabela abaixo, não
+re-ajustados do zero) — decisão aprovada: a v4 mede o efeito do limiar
+adaptativo, não re-tuna o que a v3 já fixou.
+
+**Resultado — negativo, reportado como saiu** (30 instâncias pareadas,
+`docs/oe1-tabela-resumo-v4.md`): `kmeans_ga_adaptativo` ficou **pior** que
+`kmeans_ga` (v3, limiar fixo) nas três instâncias (-45,5% em n=10, -1,5% em
+n=50, -0,6% em n=200) e não atingiu o critério de 15% vs `greedy_volume`
+(ficou pior: -40,8%, +0,9%, -3,6%).
+
+**Causa identificada (não só "não funcionou")**: inspecionando os limiares
+que o AG de fato escolheu (`resultados/oe1_v4_limiares_adaptativos.json`),
+ele convergiu para perto do **limite inferior permitido (0,5)** em TODOS os
+segmentos, nas três instâncias. O AG encontrou que baixar o limiar é a
+forma mais fácil de escapar da penalidade — não usou o gene para formar
+lotes melhores, "explorou" o mecanismo. Consistente com o padrão já
+documentado na v2 (seção acima): mais liberdade de recombinação para o AG,
+sem mais orçamento computacional (`pop=80, ngen=90`, não aumentados), piora
+o resultado em vez de melhorar.
+
+## v4.1 — limiar como regra de negócio fixa (redesenho, 01/12/2026)
+
+Depois do resultado negativo da v4, redesenho aprovado: o limiar deixa de
+ser gene do AG (fitness) e passa a ser uma **restrição de negócio fixa por
+período**, aplicada como pré-filtro ANTES do AG — mais parecida com a regra
+real da plataforma (`DisponibilidadeFornecedor.quantidadeMinima`).
+
+**Mecanismo**: cluster (saída do K-Means) só entra no problema de
+otimização do AG se `volume_total_do_cluster >= limiar_segmento[periodo] *
+capacidade_do_hub`. Cromossomo volta a ser exatamente o da v3 (só genes de
+atribuição — nenhum gene de limiar). Clusters que não atingem o limiar têm
+seus pedidos agrupados num único "lote não otimizado" por segmento (decisão
+aprovada: nenhuma demanda é descartada da comparação, mesmo não passando
+pelo AG). Implementado em `estrategia_kmeans_ga_v4_1`, reusando
+`_rodar_ga_nsga2` (v3) **sem alteração alguma** sobre os clusters elegíveis.
+
+**`limiar_segmento` por período — premissa fornecida pelo autor (01/12/2026)**:
+
+| Período | `limiar_segmento` | Justificativa |
+|---|---|---|
+| Cheia | 0,6 | Demanda mais alta/regular na cheia — limiar mais exigente é logisticamente razoável. |
+| Seca | 0,4 | Seca tem menos demanda (navegação mais restrita, menos viagens possíveis) — limiar menor evita que pedidos fiquem represados esperando um volume que demora mais para se formar. |
+
+Uniforme nos 3 hubs (não há fonte que justifique um valor por hub além do
+que `HUB_CAPACIDADE_M3`/`HUB_CUSTO_FIXO_DESPACHO` já capturam).
+
+**Achado real de robustez, corrigido antes de rodar o experimento
+completo**: com 0 ou 1 cluster elegível (acontece de verdade, não é só
+teórico — ver taxa de exclusão abaixo), `tools.cxTwoPoint` (reusado da v3)
+quebra (`ValueError: empty range in randint(1, 0)`), porque crossover exige
+cromossomo de tamanho ≥ 2. Corrigido com um caso trivial explícito (0 ou 1
+cluster elegível → não há decisão real para o AG tomar, lote(s) montado(s)
+diretamente) — sem alterar `_rodar_ga_nsga2`.
+
+**Resultado — negativo, de um jeito diferente e pior pra instâncias
+grandes** (`docs/oe1-tabela-resumo-v4_1.md`): `kmeans_ga_v4_1` ficou **pior**
+que `kmeans_ga` (v3) nas três instâncias (-1,2%, -13,5%, -24,7%) — piora
+MAIS conforme a instância cresce, o oposto do que se esperaria se o
+mecanismo estivesse ajudando.
+
+**Causa identificada**: a taxa de pedidos excluídos do roteamento do AG
+(`resultados/oe1_v4_1_taxa_exclusao.json`) é **90% em n=10, 63% em n=50, 51%
+em n=200** — a maior parte da demanda nunca chega a passar pelo AG, caindo
+num único lote "catch-all" por segmento que não é otimizado (e pode estourar
+a capacidade do hub, acionando a penalidade de excesso já existente desde a
+v1). Quanto maior a instância, mais volume absoluto fica preso nesse lote
+mal-formado.
+
+**Decisão explícita após as duas tentativas (01/12/2026)**: nenhum ajuste
+adicional de parâmetro foi tentado para forçar um resultado melhor —
+continuar iterando até "dar certo" se pareceria com ajustar o experimento
+para bater o critério, o que a regra permanente do projeto proíbe. As duas
+tentativas (v4, v4.1) e suas causas ficam registradas como o resultado real
+do Passo OE1.1 da D-A. O critério do OE1 (≥15% vs `greedy_volume`) continua
+**não atingido** com nenhuma das variantes testadas.
+
+## OE1.2 — análise estatística completa (01/12/2026)
+
+Sobre o conjunto de 7 estratégias já rodado (v3 + v4 + v4.1 + baselines, CSV
+único em `resultados/oe1_execucoes-v4_1-pareado.csv`) — ver
+`docs/oe1-analise-v4_1.md` para as tabelas completas. Resumo:
+
+- **IC 95% (t-Student)**: calculado por (n, estratégia) sobre as 30
+  execuções pareadas.
+- **Wilcoxon pareado** (cada variante de AG vs. cada baseline, por n): a
+  maioria das comparações é estatisticamente significativa (p<0,05) dado
+  o pareamento forte (mesma instância) e n=30 — inclusive quando a direção
+  é "AG pior" (ex.: `kmeans_ga` vs `greedy_volume` em n=200, p<0,0001,
+  consistente com o -3,6% já reportado na v3).
+- **Ablação**: tabela única reorganizando as 7 estratégias pelo que cada
+  uma remove/muda em relação a `kmeans_ga` — confirma que `ag_direto`
+  (sem K-Means) perde em n=50/200, `greedy_volume`/`greedy_temporal` (sem
+  AG) são competitivos ou melhores, `sem_consolidacao` é sempre pior, e as
+  duas tentativas de limiar adaptativo pioram o resultado.
+- **Sensibilidade** (`kmeans_ga`, n=50, 10 execuções por valor, seeds
+  próprias — offset 9000, disjuntas de ajuste e avaliação):
+  `GA_POPULACAO`, `GA_GERACOES_V3`, `GA_CXPB` e `GA_MUTPB` variados um por
+  vez. Efeito pequeno (|variação| ≤ 0,9% do custo médio em todos os
+  valores testados) — o resultado reportado não depende fortemente
+  desses hiperparâmetros no intervalo testado. Achado notável verificado
+  diretamente (não assumido): em vários casos o custo final é **idêntico**
+  entre valores diferentes de um parâmetro, porque o AG já converge ao
+  mesmo ótimo antes de esgotar as gerações disponíveis para a maioria das
+  seeds testadas (confirmado comparando as listas de custo por execução,
+  não só a média).
+- **Pareto consolidado** (`docs/oe1-pareto-consolidado-v4_1.png`): as 4
+  variantes de AG como nuvem de pontos (fronteira completa) e as 3
+  baselines como ponto único (custo/espera médios), por n.
