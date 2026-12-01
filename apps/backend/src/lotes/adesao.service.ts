@@ -2,6 +2,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DbContextService } from '../common/db-context.service';
 import { AppException } from '../common/app-exception';
+import { paginar, skipTake, type Paginado, type PaginacaoQuery } from '../common/pagination';
 import type { AderirLoteDto } from './dto/pedido-lote.dto';
 
 type LinhaBreakdown = {
@@ -104,6 +105,57 @@ export class AdesaoService {
    * fluxo de criacao ainda -- so RLS/leitura nesta etapa, ver CLAUDE.md
    * secao 10) -- os dois casos viram RECURSO_NAO_ENCONTRADO, mesmo padrao
    * do resto do projeto pra RLS/ausencia de dado. */
+  /** F2 (frontend): sem filtro de identidade no WHERE -- a politica
+   * lote_select_authenticated (RLS, migration 20260925152119) ja permite
+   * "qualquer comprador autenticado ve qualquer Lote" de proposito ("precisa
+   * navegar o catalogo de lotes abertos para decidir se adere"), e
+   * app_comprador ja tem GRANT SELECT em Lote desde essa mesma migration --
+   * nenhum GRANT/politica novo foi necessario pra este metodo. So filtra
+   * status=ABERTO (negocio: CANDIDATO/CANCELADO/etc. nao interessam pra
+   * quem esta decidindo se adere) e inclui produto/hub pra UI ter o que
+   * mostrar sem round-trip extra. */
+  async listarDisponiveis(query: PaginacaoQuery): Promise<Paginado<unknown>> {
+    const tx = this.dbContext.getTx();
+    const { skip, take } = skipTake(query);
+    const where = { status: 'ABERTO' as const };
+    const include = {
+      produto: { select: { name: true, unidadeComercial: true, precoPorUnidade: true } },
+      hub: { select: { name: true, city: true } },
+    };
+    const [items, total] = await Promise.all([
+      tx.lote.findMany({ where, skip, take, orderBy: { createdAt: 'desc' }, include }),
+      tx.lote.count({ where }),
+    ]);
+    return paginar(items, total, query);
+  }
+
+  /** F2 (frontend): mesma logica de listarDisponiveis -- sem filtro de
+   * identidade no WHERE, a politica pedidolote_own (RLS, mesma migration
+   * 20260925152119) ja restringe ao proprio comprador, e o GRANT SELECT em
+   * PedidoLote pra app_comprador ja existe desde sempre. PedidoLote nao tem
+   * createdAt (nunca foi preenchido na E1) -- ordena por id (cuid e
+   * lexicograficamente crescente com o tempo de criacao, mesma logica
+   * usada por outras listagens deste projeto quando falta coluna de data). */
+  async meusPedidos(query: PaginacaoQuery): Promise<Paginado<unknown>> {
+    const tx = this.dbContext.getTx();
+    const { skip, take } = skipTake(query);
+    const include = {
+      lote: {
+        select: {
+          status: true,
+          totalCost: true,
+          produto: { select: { name: true, unidadeComercial: true } },
+          hub: { select: { name: true, city: true } },
+        },
+      },
+    };
+    const [items, total] = await Promise.all([
+      tx.pedidoLote.findMany({ skip, take, orderBy: { id: 'desc' }, include }),
+      tx.pedidoLote.count(),
+    ]);
+    return paginar(items, total, query);
+  }
+
   async meuPagamento(loteId: string) {
     const tx = this.dbContext.getTx();
     const linhas = await tx.$queryRaw<LinhaPagamento[]>`

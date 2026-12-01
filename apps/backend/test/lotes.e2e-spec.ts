@@ -787,4 +787,104 @@ describe('LotesModule (e2e)', () => {
       expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
     });
   });
+
+  describe('Descoberta de lotes e historico de pedidos (F2)', () => {
+    async function criarProdutoDoFornecedor(fornecedor: { accessToken: string }, nome: string) {
+      const resposta = await request(app.getHttpServer())
+        .post('/produtos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({
+          name: nome,
+          precoPorUnidade: 10,
+          unidadeComercial: 'saco 50kg',
+          pesoPorUnidadeKg: 50,
+          volumePorUnidadeM3: 0.04,
+        })
+        .expect(201);
+      return resposta.body.id as string;
+    }
+
+    async function criarLote(produtoId: string, fornecedorId: string, status: string) {
+      const lote = await admin.lote.create({ data: { produtoId, fornecedorId, hubId, status: status as never } });
+      return lote.id as string;
+    }
+
+    it('GET /lotes-abertos sem token -> 401 NAO_AUTENTICADO', async () => {
+      const resposta = await request(app.getHttpServer()).get('/lotes-abertos').expect(401);
+      expect(resposta.body.error.code).toBe('NAO_AUTENTICADO');
+    });
+
+    it('FORNECEDOR autenticado nao pode acessar GET /lotes-abertos -- 403 SEM_PERMISSAO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('lotes-abertos-sem-permissao');
+      const resposta = await request(app.getHttpServer())
+        .get('/lotes-abertos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
+    });
+
+    it('GET /lotes-abertos devolve so lotes ABERTO, com produto/hub incluidos', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('lotes-abertos-a');
+      const comprador = await cadastrarCompradorEFazerLogin('lotes-abertos-a-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto lotes-abertos A');
+      const loteAberto = await criarLote(produto, fornecedor.fornecedorId, 'ABERTO');
+      await criarLote(produto, fornecedor.fornecedorId, 'CANDIDATO');
+
+      const resposta = await request(app.getHttpServer())
+        .get('/lotes-abertos')
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(200);
+
+      expect(resposta.body.items.every((l: { status: string }) => l.status === 'ABERTO')).toBe(true);
+      const encontrado = resposta.body.items.find((l: { id: string }) => l.id === loteAberto);
+      expect(encontrado).toMatchObject({
+        produto: { name: 'Produto lotes-abertos A' },
+        hub: { name: `Hub ${PREFIXO_TESTE}` },
+      });
+    });
+
+    it('GET /pedidos sem token -> 401 NAO_AUTENTICADO', async () => {
+      const resposta = await request(app.getHttpServer()).get('/pedidos').expect(401);
+      expect(resposta.body.error.code).toBe('NAO_AUTENTICADO');
+    });
+
+    it('FORNECEDOR autenticado nao pode acessar GET /pedidos -- 403 SEM_PERMISSAO', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('pedidos-sem-permissao');
+      const resposta = await request(app.getHttpServer())
+        .get('/pedidos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(403);
+      expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
+    });
+
+    it('GET /pedidos isola por comprador (RLS, nao WHERE) e inclui dados do lote', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('pedidos-a-fornecedor');
+      const compradorX = await cadastrarCompradorEFazerLogin('pedidos-a-x');
+      const compradorY = await cadastrarCompradorEFazerLogin('pedidos-a-y');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto pedidos A');
+      const loteId = await criarLote(produto, fornecedor.fornecedorId, 'ABERTO');
+
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorY.accessToken}`)
+        .send({ quantidade: 5 })
+        .expect(201);
+
+      const listaX = await request(app.getHttpServer())
+        .get('/pedidos')
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .expect(200);
+
+      expect(listaX.body.items.length).toBe(1);
+      expect(listaX.body.items[0]).toMatchObject({
+        quantidade: 10,
+        lote: { status: 'ABERTO', produto: { name: 'Produto pedidos A' } },
+      });
+    });
+  });
 });
