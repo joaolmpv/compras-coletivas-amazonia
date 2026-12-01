@@ -16,11 +16,12 @@
 | E3 — Catálogo (Produto, Fornecedor, Hub, Disponibilidade) | `feature/be-e3-catalogo` | catálogo ~92% |
 | E4 — Lotes, intenção, adesão, rateio, pagamento | `feature/be-e4-lotes` | lotes 93,96% |
 | E5 — Job de casamento | `feature/be-e5-matching` | casamento 92,07% |
+| F1 — Frontend: autenticação e catálogo | `feature/fe-f1-auth-catalogo` | build + lint limpos |
 | OE1 v1–v3 — AG (NSGA-II, 30 instâncias pareadas) | `feature/oe1-v3` | experimento executado |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — próxima (OE1 v4 e/ou F1) aguarda aprovação explícita.
+Nenhuma etapa em andamento agora — próxima (OE1 v4, F2, ou polimento visual do F1) aguarda decisão do usuário.
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -138,12 +139,13 @@ Nenhuma etapa em andamento agora — próxima (OE1 v4 e/ou F1) aguarda aprovaç�
 4. Testes: perfeito, parcial, sem match, por categoria, por capacidade do hub (193 unit + 82 e2e + 81 test:rls)
 5. Ver detalhe completo na seção "E5 — O que já foi feito" acima
 
-#### F1 — Frontend: auth + catálogo (branch: `feature/fe-f1-auth-catalogo`)
-1. Next.js 14 App Router, SSR, TypeScript
-2. Páginas: `/login`, `/registro`, `/catalogo`
-3. Integração API: JWT httpOnly cookie
-4. Componentes: form de login/registro, listagem paginada de produtos, card de produto
-5. **PARAR e aguardar aprovação**
+#### F1 — Frontend: auth + catálogo (branch: `feature/fe-f1-auth-catalogo`) ✅ concluído (commit `2bb600c`, 01/12/2026)
+1. Next.js **16** App Router, SSR, TypeScript (não 14 — scaffold já estava na 16; Middleware→Proxy, cookies()/params/searchParams assíncronos)
+2. Páginas: `/` (catálogo, não `/catalogo` — vira a home), `/login`, `/registro` (toggle comprador/fornecedor)
+3. Integração API: padrão "backend for frontend" — Server Actions chamam o NestJS só no servidor, `accessToken`/`refreshToken` em cookies `httpOnly` (15min/7d); navbar lê o papel decodificando o próprio cookie, sem chamar `/auth/me`; sem refresh automático ainda (fica pro F2)
+4. Componentes: `login-form`, `registro-form`, `navbar`, `produto-card`, `paginacao`
+5. Testado via curl + produto real no backend e confirmado pelo usuário no navegador — 2 bugs corrigidos (formatação de preço pt-BR; mensagem de página vazia)
+6. `next build` + lint + `tsc --noEmit` limpos
 
 ---
 
@@ -252,4 +254,4 @@ python -I experimento_v4.py
 
 ---
 
-*Última atualização: 28/11/2026 — E5 (job de casamento) concluída, escopo ampliado a pedido do usuário. Próxima etapa: OE1 v4 / F1 (frontend), aguardando aprovação explícita antes de começar*
+*Última atualização: 01/12/2026 — F1 (frontend: autenticação e catálogo) concluído. Próxima etapa: OE1 v4 / F2 (frontend: lotes e adesão) ou polimento visual do F1, aguardando decisão do usuário*

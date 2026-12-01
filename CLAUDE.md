@@ -13,7 +13,7 @@ Plataforma B2B para consolidação coletiva de compras de empreendedores da Amaz
 **Stack:**
 - Backend: NestJS (Node 20), TypeScript, Prisma ORM
 - Banco: PostgreSQL 16+ com RLS multi-ator
-- Frontend: Next.js 14 (App Router), SSR
+- Frontend: Next.js 16 (App Router), SSR — corrigido em 01/12/2026 (o scaffold em `apps/frontend` já estava na 16, não na 14; "Middleware" virou "Proxy" e `cookies()`/`params`/`searchParams` agora são assíncronos — ver `apps/frontend/AGENTS.md`, que exige ler `node_modules/next/dist/docs/` antes de escrever código)
 - OE1 (experimento): Python 3, DEAP, scikit-learn
 - Infra local: Docker Compose
 
@@ -248,11 +248,15 @@ Próxima etapa: OE1 v4 / F1 (frontend) — ver roadmap seção 7, semana 2/3.
 - Testes de casamento: perfeito, parcial, sem match, por categoria (`PERECIVEL`/`SENSIVEL`/`ALTO_VALOR`) e por capacidade do hub
 - `test:rls`: 73 → 81 casos (21a–21h)
 
-**F1 — Frontend: autenticação e catálogo** (branch: `feature/fe-f1-auth-catalogo`)
-- Next.js 14 App Router, SSR
-- Páginas: login, registro, catálogo de produtos com paginação
-- Integração com API (JWT httpOnly cookie)
-- Componentes: form de login, listagem de produtos, card de produto
+**F1 — Frontend: autenticação e catálogo** ✅ concluído (commit `2bb600c`, 01/12/2026)
+- Next.js 16 App Router, SSR (não 14 — ver correção na seção 1)
+- Páginas: `/` (catálogo, paginado via `?page=`), `/login`, `/registro` (toggle comprador/fornecedor)
+- Padrão "backend for frontend": Server Actions chamam a API do NestJS só do lado do servidor; `accessToken`/`refreshToken` guardados em cookies `httpOnly` (15min/7d, mesmo TTL do backend) — navegador nunca vê o JWT bruto
+- Estado "logado como X" na navbar vem de decodificar (não verificar) o payload do `accessToken` do próprio cookie — sem chamar `/auth/me` (que só existe pra comprador hoje)
+- Sem refresh automático de token ainda — nenhuma página do F1 depende de dado autenticado do backend (catálogo é público); fica pro F2
+- Componentes: `login-form`, `registro-form`, `produto-card`, `paginacao`, `navbar`
+- Testado via `curl` + produto real criado no backend (sem navegador disponível na sessão) e confirmado pelo usuário no próprio navegador — 2 bugs reais corrigidos: preço sem formatação pt-BR (`R$ 35.50` em vez de `R$ 35,50`) e mensagem errada quando a página pedida está vazia mas existem produtos em outras
+- `next build` + lint + `tsc --noEmit` limpos
 
 ---
 
@@ -414,4 +418,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 28/11/2026 — E5 (job de casamento) concluída, escopo ampliado a pedido do usuário (categoria de produto, documentação simulada, capacidade do hub). Próxima etapa: OE1 v4 / F1 (frontend), aguardando aprovação explícita antes de começar*
+*Última atualização: 01/12/2026 — F1 (frontend: autenticação e catálogo) concluído. Próxima etapa: OE1 v4 / F2 (frontend: lotes e adesão) ou polimento visual do F1, aguardando decisão do usuário*
