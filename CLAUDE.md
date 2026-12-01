@@ -410,11 +410,10 @@ npm run test:cov              # cobertura
 npx prisma migrate diff --exit-code  # deve retornar 0 ao fim de cada etapa
 
 # Docker
-docker compose -f services/docker-compose.yml up -d   # sobe Postgres local
+docker compose up -d          # sobe Postgres local (docker-compose.yml fica na raiz do repo)
 
-# OE1
-cd ../tcc-oe1
-python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
+# OE1 (services/optimizer/ -- mesmo repositorio, nunca foi worktree separado)
+cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experimento (sem ajuste de parâmetros)
 ```
 
 ---
