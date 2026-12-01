@@ -18,10 +18,11 @@
 | E5 — Job de casamento | `feature/be-e5-matching` | casamento 92,07% |
 | F1 — Frontend: autenticação e catálogo | `feature/fe-f1-auth-catalogo` | build + lint limpos |
 | OE1 v1–v3 — AG (NSGA-II, 30 instâncias pareadas) | `feature/oe1-v3` | experimento executado |
+| OE1 v4/v4.1 — limiar adaptativo (D-A) + análise estatística | `feature/oe1-v4` | resultado honesto negativo, critério não atingido |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — próxima (OE1 v4, F2, ou polimento visual do F1) aguarda decisão do usuário.
+Nenhuma etapa em andamento agora — próxima (F2, ou polimento visual do F1) aguarda decisão do usuário.
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -56,7 +57,19 @@ Nenhuma etapa em andamento agora — próxima (OE1 v4, F2, ou polimento visual d
 
 **Pendente (fora do escopo deste job, sem etapa definida ainda):** escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE` em `Lote`; `Pagamento`/`Repasse` reais) — decisões de produto já resolvidas (26/11/2026), só falta agendar a implementação.
 
-**E5 encerrada.** Próxima etapa: OE1 v4 / F1 (frontend) — aguardando aprovação explícita antes de começar.
+**E5 encerrada.**
+
+### OE1 v4/v4.1 — O que já foi feito (branch `feature/oe1-v4`, 28/11–01/12/2026)
+**Vive em `services/optimizer/` — nunca foi um worktree `../tcc-oe1` separado** (correção de documentação; v1/v2/v3 já estavam nesse mesmo lugar).
+
+- ✅ Segmento adotado = `(hub, período)` — "categoria de produto" não existe no modelo de pedidos, não foi inventada sem fonte (lacuna registrada em `PARAMETROS.md`)
+- ✅ **v4**: limiar como gene do AG (cromossomo expandido, penalidade de subutilização) — **pior** que v3 (-45,5%/-1,5%/-0,6%); causa identificada: gene convergiu pro limite inferior em vez de melhorar os lotes
+- ✅ **v4.1** (redesenho): limiar como regra de negócio fixa por período (0,6 cheia/0,4 seca) — **pior** que v3, piorando mais em instâncias grandes (-1,2%/-13,5%/-24,7%); causa: 51–90% dos pedidos excluídos da otimização do AG
+- ✅ OE1.2: IC 95%, Wilcoxon pareado, ablação (7 estratégias), sensibilidade (efeito ≤0,9%), Pareto consolidado
+- ✅ Critério ≥15% vs. `greedy_volume`: **não atingido** com nenhuma variante — resultado honesto, nada ajustado (regra #9)
+- Resultados completos em `services/optimizer/PARAMETROS.md` (seções v4/v4.1) e `docs/oe1-analise-v4_1.md`
+
+**F1, E5 e OE1 v4 encerrados.** Próxima etapa: F2 (frontend: lotes e adesão) ou polimento visual do F1 — aguardando decisão do usuário.
 
 ---
 
@@ -115,22 +128,18 @@ Nenhuma etapa em andamento agora — próxima (OE1 v4, F2, ou polimento visual d
 ### SEMANA 2: 30 nov–4 dez
 **Meta: OE1 v4 + E5 + F1**
 
-#### OE1 v4 — Limiar adaptativo (branch: `feature/oe1-v4`)
+#### OE1 v4 — Limiar adaptativo (branch: `feature/oe1-v4`) ✅ concluído, resultado honesto negativo (01/12/2026)
 
-> **Regra crítica**: não ajustar parâmetros para forçar resultado. Registrar honestamente.
+> **Regra crítica**: não ajustar parâmetros para forçar resultado. Registrar honestamente. **Seguida**: duas tentativas diferentes, ambas pioraram o resultado, nenhum parâmetro foi retocado para disfarçar isso.
 
-1. `PARAMETROS.md`: definir segmentos (rota × região × categoria), encoding do limiar
-2. Cromossomo expandido: `[genes_rota, limiar_por_segmento]`
-3. 30 instâncias pareadas, `m=2`, NSGA-II (mesma configuração v3)
-4. Análise estatística:
-   - IC 95% (bootstrap)
-   - Teste de Wilcoxon (AG vs. greedy, α=0,05)
-   - Fronteira de Pareto (custo × tempo de espera)
-   - Ablação: K-Means+AG vs. AG-direto vs. greedy_volume vs. greedy_temporal vs. sem_consolidação
-   - Sensibilidade: variação de parâmetros-chave (população, gerações, Pc, Pm)
-5. Resultados em `resultados/v4/`
-6. Atualizar `PARAMETROS.md` com errata das versões anteriores
-7. **PARAR e aguardar aprovação**
+1. Segmento = `(hub, período)` — "categoria de produto" não existe no modelo, não inventada sem fonte
+2. **v4**: cromossomo expandido `[genes_atribuição, limiar_por_segmento]`, limiar como gene com penalidade na fitness — pior que v3 nas 3 instâncias (causa: gene converge pro limite inferior)
+3. **v4.1** (redesenho): limiar como regra de negócio fixa por período (pré-filtro antes do AG) — pior que v3, piorando mais em n grande (causa: 51–90% dos pedidos excluídos da otimização)
+4. 30 instâncias pareadas, `m` reusado da v3 por tamanho, NSGA-II (mesma config v3) para as duas variantes
+5. Análise estatística completa (OE1.2): IC 95% (t-Student), Wilcoxon pareado, ablação (7 estratégias), sensibilidade (`GA_POPULACAO`/`GA_GERACOES_V3`/`GA_CXPB`/`GA_MUTPB`, efeito ≤0,9%), Pareto consolidado
+6. Resultados em `services/optimizer/resultados/` e `docs/oe1-analise-v4_1.md`, `docs/oe1-tabela-resumo-v4*.md`
+7. `PARAMETROS.md` atualizado com as seções v4/v4.1 (causa de cada resultado negativo documentada)
+8. Critério ≥15% vs. `greedy_volume`: **não atingido** com nenhuma variante
 
 #### E5 — Job de casamento (branch: `feature/be-e5-matching`) ✅ concluído (28/11/2026, escopo ampliado)
 1. Serviço NestJS que cruza `IntencaoCompra` ativas × `DisponibilidadeFornecedor` vigentes
@@ -240,10 +249,10 @@ npm run test:cov              # cobertura por módulo
 npx prisma migrate diff --exit-code  # deve retornar 0 ao fim de cada etapa
 
 # Docker
-docker compose -f services/docker-compose.yml up -d
+docker compose up -d   # docker-compose.yml fica na RAIZ do repo, nao em services/
 
-# OE1 (tcc-oe1/ worktree)
-python -I experimento_v4.py
+# OE1 (services/optimizer/ -- mesmo repo, nunca foi worktree separado)
+cd services/optimizer && .venv/bin/python experimento_v4_1.py
 ```
 
 ### Regras de parada

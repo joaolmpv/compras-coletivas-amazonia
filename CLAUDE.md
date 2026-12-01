@@ -222,22 +222,19 @@ Próxima etapa: OE1 v4 / F1 (frontend) — ver roadmap seção 7, semana 2/3.
 
 ### SEMANA 2: 30 nov–4 dez (OE1 v4 + E5 + Frontend início)
 
-**OE1 v4** (worktree: `../tcc-oe1`, branch: `feature/oe1-v4`)
+**OE1 v4** ✅ concluído (01/12/2026) — correção: vive em `services/optimizer/` (não em worktree `../tcc-oe1` — nunca existiu separado, sempre foi parte deste repositório), branch `feature/oe1-v4`
 
-> **IMPORTANTE**: Não ajustar parâmetros para forçar resultado. Registrar resultado honesto, incluindo se critério ≥15% não for atingido.
+> **Resultado honesto, não ajustado**: as duas tentativas de tornar o limiar adaptativo (abaixo) **pioraram** o custo em relação à v3 — o critério ≥15% vs. `greedy_volume` continua **não atingido**. Nenhum parâmetro foi retocado para mudar essa conclusão (regra #9).
 
-**Passo OE1.1 — Limiar adaptativo (D-A)**
-- Em `PARAMETROS.md`: definir segmentos (rota × região × categoria), encoding do limiar como gene do AG
-- Implementar cromossomo expandido: [rota_genes, limiar_por_segmento]
-- Manter `m=2`, NSGA-II, 30 instâncias pareadas
+**Passo OE1.1 — Limiar adaptativo (D-A)** ✅ concluído, 2 tentativas
+- "Categoria de produto" não existe no modelo de pedidos — não foi inventada sem fonte; segmento adotado = `(hub, período)` (cobre região e janela sazonal, as duas dimensões de D-A que de fato existem)
+- **v4**: limiar como gene do AG (cromossomo expandido + penalidade de subutilização na fitness) — pior que v3 nas 3 instâncias (-45,5%, -1,5%, -0,6%); causa: o AG convergiu o gene para o limite inferior (0,5) em vez de formar lotes melhores
+- **v4.1** (redesenho): limiar como regra de negócio fixa por período (0,6 cheia / 0,4 seca, premissa do autor) — pré-filtro antes do AG, cromossomo volta ao tamanho da v3 — pior que v3, piorando MAIS em instâncias grandes (-1,2%, -13,5%, -24,7%); causa: 51–90% dos pedidos caem no "lote não otimizado" (catch-all por segmento), tirando a maior parte da demanda da otimização
+- Ver `services/optimizer/PARAMETROS.md` (seções v4/v4.1) para o detalhamento causal completo
 
-**Passo OE1.2 — Análise estatística completa**
-- IC 95% (bootstrap ou t-Student) para cada n e configuração
-- Teste de Wilcoxon (AG vs. greedy) para significância estatística
-- Fronteira de Pareto (custo × tempo de espera)
-- Análise de ablação: K-Means+AG vs. AG-direto vs. greedy_volume vs. greedy_temporal vs. sem_consolidação
-- Análise de sensibilidade: variação de parâmetros-chave (população, gerações, Pc, Pm)
-- Registrar tudo em `resultados/v4/`
+**Passo OE1.2 — Análise estatística completa** ✅ concluído
+- IC 95% (t-Student), Wilcoxon pareado (AG vs. cada baseline), ablação (7 estratégias), sensibilidade (`GA_POPULACAO`/`GA_GERACOES_V3`/`GA_CXPB`/`GA_MUTPB`, efeito ≤0,9%), Pareto consolidado
+- Resultados em `services/optimizer/resultados/` e `docs/oe1-analise-v4_1.md`, `docs/oe1-tabela-resumo-v4*.md`, `docs/oe1-pareto-*.png`
 
 **E5 — Job de casamento** ✅ concluído, escopo ampliado a pedido do usuário em 28/11/2026 (commits `17101cf`, `3a447e0`)
 - Serviço que cruza `IntencaoCompra` ativas × `DisponibilidadeFornecedor` vigentes (mesmo produtoId × hubId)
@@ -339,11 +336,15 @@ apps/
     test/
       rls/          # test:rls (casos numerados)
   frontend/         # Next.js (F1-F3)
-services/           # docker-compose
+services/
+  optimizer/        # OE1 -- experimento Python (nao e worktree separado)
+    PARAMETROS.md   # fonte/premissa de cada parametro, historico v1-v4.1
+    resultados/
+docker-compose.yml  # na raiz do repo, nao em services/
 docs/
   decisions/        # D-A.md, D-B.md, D-C.md, D-D.md, D-E.md
   ACRESCIMOS_TCC2.tex
-  PARAMETROS.md     # OE1 v4
+  oe1-*.md, oe1-*.png  # tabelas/graficos gerados pelos experimentos OE1
 ```
 
 ---
@@ -418,4 +419,4 @@ python -I experimento_v4.py   # rodar experimento (sem ajuste de parâmetros)
 
 ---
 
-*Última atualização: 01/12/2026 — F1 (frontend: autenticação e catálogo) concluído. Próxima etapa: OE1 v4 / F2 (frontend: lotes e adesão) ou polimento visual do F1, aguardando decisão do usuário*
+*Última atualização: 01/12/2026 — OE1 v4 (D-A, passos OE1.1 e OE1.2) concluído, resultado honesto negativo (critério ≥15% não atingido com nenhuma das 2 variantes testadas). Próxima etapa: F2 (frontend: lotes e adesão) ou polimento visual do F1, aguardando decisão do usuário*
