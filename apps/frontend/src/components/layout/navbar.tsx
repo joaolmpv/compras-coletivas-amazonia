@@ -10,17 +10,41 @@ const PAPEL_LABEL: Record<PapelUsuario, string> = {
   ADMIN: "Administrador",
 };
 
+// F2: links de dashboard por papel -- COMPRADOR e FORNECEDOR nunca veem
+// os links um do outro (nem precisam: as rotas sao protegidas por
+// exigirSessao, isso aqui e so navegacao).
+const LINKS_POR_PAPEL: Record<PapelUsuario, Array<{ href: string; label: string }>> = {
+  COMPRADOR: [
+    { href: "/intencoes", label: "Minhas intenções" },
+    { href: "/lotes", label: "Lotes disponíveis" },
+    { href: "/pedidos", label: "Meus pedidos" },
+  ],
+  FORNECEDOR: [
+    { href: "/fornecedor/disponibilidades", label: "Disponibilidades" },
+    { href: "/fornecedor/lotes", label: "Meus lotes" },
+  ],
+  ADMIN: [],
+};
+
 // Server Component -- le o cookie httpOnly direto (await getSession()),
 // nunca precisa de JS no navegador pra saber se esta logado.
 export async function Navbar() {
   const session = await getSession();
+  const links = session ? LINKS_POR_PAPEL[session.role] : [];
 
   return (
     <header className="border-b bg-background">
-      <nav className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
-        <Link href="/" className="font-semibold">
-          Compras Coletivas Amazônia
-        </Link>
+      <nav className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-4">
+          <Link href="/" className="font-semibold">
+            Compras Coletivas Amazônia
+          </Link>
+          {links.map((link) => (
+            <Link key={link.href} href={link.href} className="text-sm text-muted-foreground hover:text-foreground">
+              {link.label}
+            </Link>
+          ))}
+        </div>
         <div className="flex items-center gap-3 text-sm">
           {session ? (
             <>
