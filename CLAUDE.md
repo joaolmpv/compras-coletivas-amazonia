@@ -148,7 +148,7 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 
 **Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) continua **fora** do escopo deste job — ver seção 10.
 
-Próxima etapa: OE1 v4 / F1 (frontend) — ver roadmap seção 7, semana 2/3.
+Próxima etapa: F3 (frontend: reputação) ou OE4 — ver roadmap seção 7, semana 3.
 
 ---
 
@@ -259,11 +259,13 @@ Próxima etapa: OE1 v4 / F1 (frontend) — ver roadmap seção 7, semana 2/3.
 
 ### SEMANA 3: 5–9 dez (Frontend crítico + OE4 + polimento)
 
-**F2 — Frontend: lotes e adesão** (branch: `feature/fe-f2-lotes`)
-- Dashboard comprador: intenções ativas, lotes disponíveis, histórico de pedidos
-- Dashboard fornecedor: disponibilidades, lotes candidatos (confirmação), repasses
-- **Breakdown de rateio visível e reproduzível** (critério OE3: 2/3 usuários sem ajuda)
-- Interface de adesão ao lote
+**F2 — Frontend: lotes e adesão** ✅ concluído (commits `6eaad0d` backend + `a5bfeaa` frontend, 02/12/2026)
+- Lacuna encontrada antes de começar o frontend: não havia endpoint pro comprador descobrir lotes `ABERTO` nem ver o próprio histórico de `PedidoLote` (só o fornecedor tinha listagem). Resolvida com 2 rotas novas (`GET /lotes-abertos`, `GET /pedidos`) — **sem migration nova**, a política `lote_select_authenticated` e os GRANTs necessários já existiam desde a E1, comentados exatamente pra este cenário
+- Dashboard comprador: `/intencoes` (criar/listar/cancelar `IntencaoCompra`), `/lotes` (lotes `ABERTO` + aderir), `/lotes/[id]` (**breakdown de rateio reproduzível** + status do pagamento), `/pedidos` (histórico)
+- Dashboard fornecedor: `/fornecedor/disponibilidades` (criar/listar/encerrar vigência), `/fornecedor/lotes` (lotes próprios + filtro por status + confirmar/recusar `CANDIDATO`), `/fornecedor/lotes/[id]` (detalhe + repasse)
+- Páginas protegidas por `exigirSessao()` novo em `lib/auth/session.ts` (redireciona pro `/login` se sessão/papel não bater)
+- Bug real corrigido no componente `Paginacao` do F1: link de página só concatenava `?page=N`, quebrando quando a página já tinha outro filtro na query string (ex: `?status=ABERTO`)
+- Testado manualmente via curl fim-a-fim (fornecedor → disponibilidade → comprador → intenção → job de casamento → confirmação → adesão → breakdown/pagamento), dados de teste removidos do banco de dev ao final. `tsc --noEmit` + `lint` + `next build` limpos
 
 **F3 — Frontend: reputação** (branch: `feature/fe-f3-reputacao`)
 - Avaliação pós-entrega (UI de formulário com estrelas + texto)
@@ -418,4 +420,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experime
 
 ---
 
-*Última atualização: 01/12/2026 — OE1 v4 (D-A, passos OE1.1 e OE1.2) concluído, resultado honesto negativo (critério ≥15% não atingido com nenhuma das 2 variantes testadas). Próxima etapa: F2 (frontend: lotes e adesão) ou polimento visual do F1, aguardando decisão do usuário*
+*Última atualização: 02/12/2026 — F2 (frontend: lotes e adesão) concluído, incluindo 2 endpoints novos de backend pra resolver lacuna de descoberta de lotes/histórico do comprador (sem migration nova). Próxima etapa: F3 (frontend: reputação) ou OE4, ou polimento visual do F1/F2, aguardando decisão do usuário*
