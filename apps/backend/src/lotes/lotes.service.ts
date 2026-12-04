@@ -1,13 +1,17 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type StatusLote } from '@prisma/client';
 import { DbContextService } from '../common/db-context.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { AppException } from '../common/app-exception';
 import { paginar, skipTake, type Paginado } from '../common/pagination';
 import type { ListarLotesQuery } from './dto/lote.dto';
 
 @Injectable()
 export class LotesService {
-  constructor(@Inject(DbContextService) private readonly dbContext: DbContextService) {}
+  constructor(
+    @Inject(DbContextService) private readonly dbContext: DbContextService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+  ) {}
 
   /** Sem filtro de fornecedorId no WHERE -- a politica lote_select_fornecedor
    * (RLS) ja restringe o findMany aos lotes do proprio fornecedor; o WHERE
@@ -40,7 +44,7 @@ export class LotesService {
    * uma mudanca de estado. Por isso a checagem de precondicao aqui, ANTES
    * do UPDATE -- achado real pelo proprio teste e2e. */
   async confirmar(id: string) {
-    await this.exigirCandidato(id);
+    await this.exigirStatus(id, 'CANDIDATO');
     const tx = this.dbContext.getTx();
     try {
       return await tx.lote.update({ where: { id }, data: { status: 'ABERTO' } });
@@ -51,7 +55,7 @@ export class LotesService {
 
   /** CANDIDATO -> CANCELADO (FORNECEDOR_RECUSOU). Mesma logica de confirmar. */
   async recusar(id: string) {
-    await this.exigirCandidato(id);
+    await this.exigirStatus(id, 'CANDIDATO');
     const tx = this.dbContext.getTx();
     try {
       return await tx.lote.update({
@@ -61,6 +65,125 @@ export class LotesService {
     } catch (err) {
       throw this.mapErro(err);
     }
+  }
+
+  /** ABERTO -> FECHADO (F3: desbloqueia avaliacao, ver migration
+   * 20261204120000). A checagem de precondicao (exigirStatus) usa a
+   * transacao da REQUISICAO (app_fornecedor, via RLS) -- so confirma que
+   * quem pediu e o dono do lote. A mutacao de verdade roda numa transacao
+   * PROPRIA com SET LOCAL ROLE app_service (mesmo padrao de
+   * CasamentoService.executar), porque calcular totalCost/costShare e
+   * criar Pagamento exige privilegio que app_fornecedor nao tem e nao
+   * devia ter (seria o fornecedor se auto-atribuindo o proprio custo). */
+  async fechar(id: string) {
+    await this.exigirStatus(id, 'ABERTO');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+
+      const lote = await tx.lote.findUniqueOrThrow({
+        where: { id },
+        include: { hub: true, produto: true, pedidosLote: true },
+      });
+
+      const totalVolumeM3 = lote.pedidosLote.reduce(
+        (acc, p) => acc + p.quantidade * lote.produto.volumePorUnidadeM3,
+        0,
+      );
+      const totalCost = lote.hub.fixedDispatchCost + lote.hub.variableCostPerM3 * totalVolumeM3;
+
+      try {
+        const atualizado = await tx.lote.update({ where: { id }, data: { status: 'FECHADO', totalCost } });
+
+        for (const pedido of lote.pedidosLote) {
+          const volumeM3 = pedido.quantidade * lote.produto.volumePorUnidadeM3;
+          const costShare = totalVolumeM3 > 0 ? (volumeM3 / totalVolumeM3) * totalCost : 0;
+          await tx.pedidoLote.update({ where: { id: pedido.id }, data: { costShare } });
+          await tx.pagamento.create({
+            data: { pedidoLoteId: pedido.id, status: 'RETIDO', valor: costShare },
+          });
+        }
+
+        return atualizado;
+      } catch (err) {
+        throw this.mapErro(err);
+      }
+    });
+  }
+
+  /** FECHADO -> DESPACHADO. Sem efeito em Pagamento/Repasse -- so marca
+   * quando o despacho aconteceu (simulado). */
+  async despachar(id: string) {
+    await this.exigirStatus(id, 'FECHADO');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      try {
+        return await tx.lote.update({
+          where: { id },
+          data: { status: 'DESPACHADO', dispatchDate: new Date() },
+        });
+      } catch (err) {
+        throw this.mapErro(err);
+      }
+    });
+  }
+
+  /** DESPACHADO -> ENTREGUE (confirmacao simulada, sem logistica real) --
+   * libera os Pagamento RETIDO deste lote e cria o Repasse agregado pro
+   * fornecedor (D-B/design-backend.md 5.2: Repasse nasce quando o Lote
+   * entra ENTREGUE). E o que desbloqueia POST /avaliacoes de verdade
+   * (fn_avaliacao_requer_entregue exige Lote ENTREGUE). */
+  async entregar(id: string) {
+    await this.exigirStatus(id, 'DESPACHADO');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      try {
+        const lote = await tx.lote.update({ where: { id }, data: { status: 'ENTREGUE' } });
+
+        const pedidos = await tx.pedidoLote.findMany({ where: { loteId: id } });
+        const pedidoIds = pedidos.map((p) => p.id);
+        await tx.pagamento.updateMany({
+          where: { pedidoLoteId: { in: pedidoIds }, status: 'RETIDO' },
+          data: { status: 'LIBERADO' },
+        });
+
+        const pagamentos = await tx.pagamento.findMany({ where: { pedidoLoteId: { in: pedidoIds } } });
+        const valorTotal = pagamentos.reduce((acc, p) => acc + p.valor, 0);
+        await tx.repasse.create({
+          data: { loteId: id, fornecedorId: lote.fornecedorId, valorTotal, status: 'AGUARDANDO' },
+        });
+
+        return lote;
+      } catch (err) {
+        throw this.mapErro(err);
+      }
+    });
+  }
+
+  /** FECHADO -> CANCELADO (FORNECEDOR_NAO_DESPACHOU) -- fornecedor fechou
+   * o lote (escrow ja criado) mas nao despachou de fato. Reembolsa os
+   * Pagamento RETIDO. E o outro caminho que libera avaliacao (so este
+   * motivo especifico, ver enum MotivoCancelamento). */
+  async marcarNaoDespachado(id: string) {
+    await this.exigirStatus(id, 'FECHADO');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      try {
+        const lote = await tx.lote.update({
+          where: { id },
+          data: { status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU' },
+        });
+
+        const pedidos = await tx.pedidoLote.findMany({ where: { loteId: id } });
+        await tx.pagamento.updateMany({
+          where: { pedidoLoteId: { in: pedidos.map((p) => p.id) }, status: 'RETIDO' },
+          data: { status: 'REEMBOLSADO' },
+        });
+
+        return lote;
+      } catch (err) {
+        throw this.mapErro(err);
+      }
+    });
   }
 
   /** repasse_select_fornecedor (RLS) ja restringe ao proprio fornecedorId
@@ -83,13 +206,16 @@ export class LotesService {
   /** buscarPorId ja usa a RLS (lote_select_fornecedor) pra so achar o
    * proprio lote -- reusar aqui garante RECURSO_NAO_ENCONTRADO (nao
    * TRANSICAO_INVALIDA) pra lote de outro fornecedor ou id inexistente,
-   * exatamente como o resto do projeto trata "RLS escondeu a linha". */
-  private async exigirCandidato(id: string): Promise<void> {
+   * exatamente como o resto do projeto trata "RLS escondeu a linha".
+   * Generalizado de exigirCandidato (so CANDIDATO) pra aceitar qualquer
+   * status esperado -- mesma checagem de precondicao, reaproveitada por
+   * fechar/despachar/entregar/marcarNaoDespachado (F3). */
+  private async exigirStatus(id: string, statusEsperado: StatusLote): Promise<void> {
     const lote = await this.buscarPorId(id);
-    if (lote.status !== 'CANDIDATO') {
+    if (lote.status !== statusEsperado) {
       throw new AppException(
         'TRANSICAO_INVALIDA',
-        'transicao de status do lote nao e permitida nesse estado',
+        `transicao de status do lote nao e permitida nesse estado (esperado: ${statusEsperado}, atual: ${lote.status})`,
         HttpStatus.CONFLICT,
       );
     }

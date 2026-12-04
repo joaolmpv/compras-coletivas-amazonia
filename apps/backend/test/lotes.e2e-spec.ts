@@ -56,9 +56,11 @@ describe('LotesModule (e2e)', () => {
   });
 
   afterAll(async () => {
-    // Pagamento_pedidoLoteId_fkey e Repasse_loteId_fkey tambem sao ON
-    // DELETE RESTRICT -- mesma razao do PedidoLote abaixo, precisam sumir
-    // primeiro.
+    // Avaliacao_pedidoLoteId_fkey, Pagamento_pedidoLoteId_fkey e
+    // Repasse_loteId_fkey tambem sao ON DELETE RESTRICT -- mesma razao do
+    // PedidoLote abaixo, precisam sumir primeiro (F3: fluxo de fechamento
+    // cria Avaliacao de verdade agora).
+    await admin.avaliacao.deleteMany({ where: { pedidoLote: { lote: { hubId } } } });
     await admin.pagamento.deleteMany({ where: { pedidoLote: { lote: { hubId } } } });
     await admin.repasse.deleteMany({ where: { lote: { hubId } } });
     // PedidoLote_loteId_fkey e ON DELETE RESTRICT -- precisa sumir antes
@@ -885,6 +887,190 @@ describe('LotesModule (e2e)', () => {
         quantidade: 10,
         lote: { status: 'ABERTO', produto: { name: 'Produto pedidos A' } },
       });
+    });
+  });
+
+  describe('Fechamento de lote (F3) -- ABERTO->FECHADO->DESPACHADO->ENTREGUE', () => {
+    async function criarProdutoDoFornecedor(fornecedor: { accessToken: string }, nome: string) {
+      const resposta = await request(app.getHttpServer())
+        .post('/produtos')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({
+          name: nome,
+          precoPorUnidade: 10,
+          unidadeComercial: 'saco 50kg',
+          pesoPorUnidadeKg: 50,
+          volumePorUnidadeM3: 0.04,
+        })
+        .expect(201);
+      return resposta.body.id as string;
+    }
+
+    async function criarLoteAberto(produtoId: string, fornecedorId: string) {
+      const lote = await admin.lote.create({ data: { produtoId, fornecedorId, hubId, status: 'ABERTO' } });
+      return lote.id as string;
+    }
+
+    it('POST /lotes/:id/fechar sem token -> 401 NAO_AUTENTICADO', async () => {
+      const resposta = await request(app.getHttpServer()).post('/lotes/qualquer-id/fechar').expect(401);
+      expect(resposta.body.error.code).toBe('NAO_AUTENTICADO');
+    });
+
+    it('fechar lote que nao esta ABERTO -- 409 TRANSICAO_INVALIDA', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('fechar-a-fornecedor');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto fechar A');
+      const loteId = await admin.lote
+        .create({ data: { produtoId: produto, fornecedorId: fornecedor.fornecedorId, hubId, status: 'CANDIDATO' } })
+        .then((l) => l.id);
+
+      const resposta = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/fechar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(409);
+      expect(resposta.body.error.code).toBe('TRANSICAO_INVALIDA');
+    });
+
+    it('fluxo completo: fechar -> despachar -> entregar -> avaliar, com costShare/Pagamento/Repasse calculados', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('fluxo-fornecedor');
+      const compradorX = await cadastrarCompradorEFazerLogin('fluxo-x');
+      const compradorY = await cadastrarCompradorEFazerLogin('fluxo-y');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto fluxo completo');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const pedidoX = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .send({ quantidade: 20 })
+        .expect(201);
+      const pedidoY = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${compradorY.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      // Hub fixture (beforeAll): fixedDispatchCost=100, variableCostPerM3=10.
+      // volume = (20+10) * 0.04 = 1.2 m3 -> totalCost = 100 + 10*1.2 = 112.
+      const fechado = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/fechar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+      expect(fechado.body.status).toBe('FECHADO');
+      expect(fechado.body.totalCost).toBeCloseTo(112);
+
+      const despachado = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/despachar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+      expect(despachado.body.status).toBe('DESPACHADO');
+      expect(despachado.body.dispatchDate).not.toBeNull();
+
+      const entregue = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/entregar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+      expect(entregue.body.status).toBe('ENTREGUE');
+
+      const pagamentoX = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/pagamento`)
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .expect(200);
+      // pedidoX: volume 0.8 m3 de 1.2 totais -> 2/3 * 112 = 74.666...
+      expect(pagamentoX.body.status).toBe('LIBERADO');
+      expect(pagamentoX.body.valor).toBeCloseTo(74.67, 1);
+
+      const repasse = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/repasse`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(200);
+      expect(repasse.body.status).toBe('AGUARDANDO');
+      expect(repasse.body.valorTotal).toBeCloseTo(112);
+
+      const avaliacao = await request(app.getHttpServer())
+        .post('/avaliacoes')
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .send({ pedidoLoteId: pedidoX.body.id, rating: 5, comment: 'chegou rapido' })
+        .expect(201);
+      expect(avaliacao.body.rating).toBe(5);
+
+      const segundaTentativa = await request(app.getHttpServer())
+        .post('/avaliacoes')
+        .set('Authorization', `Bearer ${compradorX.accessToken}`)
+        .send({ pedidoLoteId: pedidoX.body.id, rating: 1 })
+        .expect(409);
+      expect(segundaTentativa.body.error.code).toBe('AVALIACAO_JA_EXISTE');
+
+      const avaliacaoDeY = await request(app.getHttpServer())
+        .post('/avaliacoes')
+        .set('Authorization', `Bearer ${compradorY.accessToken}`)
+        .send({ pedidoLoteId: pedidoY.body.id, rating: 3 })
+        .expect(201);
+
+      const publicas = await request(app.getHttpServer())
+        .get(`/avaliacoes?fornecedorId=${fornecedor.fornecedorId}`)
+        .expect(200);
+      expect(publicas.body.items.length).toBeGreaterThanOrEqual(2);
+      expect(publicas.body.items[0]).not.toHaveProperty('compradorId');
+      expect(publicas.body.mediaRating).toBeCloseTo((5 + 3) / 2, 1);
+
+      void avaliacaoDeY;
+    });
+
+    it('avaliar pedido de lote ainda ABERTO -- 409 AVALIACAO_NAO_PERMITIDA', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('nao-permitida-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('nao-permitida-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto nao permitida');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const pedido = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      const resposta = await request(app.getHttpServer())
+        .post('/avaliacoes')
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ pedidoLoteId: pedido.body.id, rating: 4 })
+        .expect(409);
+      expect(resposta.body.error.code).toBe('AVALIACAO_NAO_PERMITIDA');
+    });
+
+    it('fechar -> marcar nao despachado: reembolsa Pagamento e ainda libera avaliacao', async () => {
+      const fornecedor = await cadastrarFornecedorEFazerLogin('nao-despachou-fornecedor');
+      const comprador = await cadastrarCompradorEFazerLogin('nao-despachou-comprador');
+      const produto = await criarProdutoDoFornecedor(fornecedor, 'Produto nao despachou');
+      const loteId = await criarLoteAberto(produto, fornecedor.fornecedorId);
+
+      const pedido = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/aderir`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ quantidade: 10 })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/fechar`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+
+      const cancelado = await request(app.getHttpServer())
+        .post(`/lotes/${loteId}/marcar-nao-despachado`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .expect(201);
+      expect(cancelado.body.status).toBe('CANCELADO');
+      expect(cancelado.body.motivoCancelamento).toBe('FORNECEDOR_NAO_DESPACHOU');
+
+      const pagamento = await request(app.getHttpServer())
+        .get(`/lotes/${loteId}/pagamento`)
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .expect(200);
+      expect(pagamento.body.status).toBe('REEMBOLSADO');
+
+      const avaliacao = await request(app.getHttpServer())
+        .post('/avaliacoes')
+        .set('Authorization', `Bearer ${comprador.accessToken}`)
+        .send({ pedidoLoteId: pedido.body.id, rating: 2, comment: 'fornecedor nao despachou' })
+        .expect(201);
+      expect(avaliacao.body.rating).toBe(2);
     });
   });
 });

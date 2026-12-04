@@ -14,7 +14,9 @@ export type ErrorCode =
   | 'DISPONIBILIDADE_JA_EXISTE'
   | 'TRANSICAO_INVALIDA'
   | 'LOTE_JA_FECHADO'
-  | 'COMPRADOR_JA_ADERIU';
+  | 'COMPRADOR_JA_ADERIU'
+  | 'AVALIACAO_NAO_PERMITIDA'
+  | 'AVALIACAO_JA_EXISTE';
 
 export class AppException extends HttpException {
   constructor(
