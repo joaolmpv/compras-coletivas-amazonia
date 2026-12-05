@@ -146,9 +146,9 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 - `test:rls`: 73 → 81 casos (21a–21h)
 - 193 unit + 82 e2e passando; cobertura `casamento` 92,07%; `migrate diff --exit-code = 0`
 
-**Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) continua **fora** do escopo deste job — ver seção 10.
+**Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) ficou fora do escopo deste job — implementado depois, como pré-requisito do F3 (ver seção 10 e o bloco F3 abaixo).
 
-Próxima etapa: F3 (frontend: reputação) ou OE4 — ver roadmap seção 7, semana 3.
+Próxima etapa: OE4 — ver roadmap seção 7, semana 3.
 
 ---
 
@@ -267,10 +267,14 @@ Próxima etapa: F3 (frontend: reputação) ou OE4 — ver roadmap seção 7, sem
 - Bug real corrigido no componente `Paginacao` do F1: link de página só concatenava `?page=N`, quebrando quando a página já tinha outro filtro na query string (ex: `?status=ABERTO`)
 - Testado manualmente via curl fim-a-fim (fornecedor → disponibilidade → comprador → intenção → job de casamento → confirmação → adesão → breakdown/pagamento), dados de teste removidos do banco de dev ao final. `tsc --noEmit` + `lint` + `next build` limpos
 
-**F3 — Frontend: reputação** (branch: `feature/fe-f3-reputacao`)
-- Avaliação pós-entrega (UI de formulário com estrelas + texto)
-- Perfil de fornecedor com índice de reputação composto
-- Histórico de avaliações públicas
+**F3 — Frontend: reputação** ✅ concluído (commits `e0e0ffd`+`e6650bd` backend + `127f0f8` frontend, 05/12/2026)
+- **Bloqueio real encontrado antes de começar**: `fn_avaliacao_requer_entregue` só permite `Avaliacao` com `Lote` `ENTREGUE` ou `CANCELADO`/`FORNECEDOR_NAO_DESPACHOU`, mas nada no sistema levava um lote a esses estados (só existiam `CANDIDATO→ABERTO/CANCELADO`, E4). Resolvido com uma máquina de estados simulada (sem logística real), aprovada explicitamente antes de implementar: `ABERTO→FECHADO→DESPACHADO→ENTREGUE` + `FECHADO→CANCELADO` (`FORNECEDOR_NAO_DESPACHOU`) — ver `LotesService.fechar/despachar/entregar/marcarNaoDespachado`, rodando como `app_service` numa transação própria (mesmo padrão do job de casamento)
+- Módulo novo `src/avaliacoes/`: `POST /avaliacoes` (comprador) + `GET /avaliacoes?fornecedorId=` (público, com média simples — não é o índice composto da OE4)
+- Avaliação pós-entrega: `/pedidos/[id]/avaliar` (comprador) — formulário com estrelas (radio+label, sem JS) + comentário opcional; link "Avaliar" em `/pedidos` só aparece quando elegível
+- Perfil de fornecedor público: `/fornecedores/[id]` (sem login) — nome, índice de reputação da OE4 (sempre "ainda não calculado" por agora) e histórico paginado de avaliações públicas
+- **Achado real pelo e2e**: `Pagamento`/`Repasse` tinham `FORCE RLS` com só políticas de `SELECT` desde 26/11 — o `GRANT INSERT`/`UPDATE` do `app_service` (de 29/10) nunca tinha sido exercitado de verdade. Corrigido em migration separada (4 políticas novas)
+- Mudança de comportamento deliberada: `Avaliacao` passou a ser pública para leitura (antes só o próprio comprador via `avaliacao_own`) — quebrou 2 asserções antigas do `test:rls` (casos 1/2, desde a E1), atualizadas com o motivo documentado
+- `test:rls`: 81 → 88 casos (22a–22g); 219 unit + 100 e2e passando; `migrate diff --exit-code = 0`; lint/`tsc`/`next build` limpos
 
 **OE4 — Reputação** (branch: `feature/be-oe4-reputacao`)
 - Integração Google Cloud NL API (análise de sentimento de texto de avaliação)
@@ -385,7 +389,7 @@ docs/
 | `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
 | ~~`Lote.totalQuantidade` nunca mantido / capacidade do hub nunca checada~~ — **resolvido em 28/11/2026**: `CasamentoService` (E5) seta `totalQuantidade` na criação e respeita `HubLogistico.capacityM3` na seleção de candidatos (prioriza por reputação do fornecedor, depois menor desperdício) | — |
 | Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda. O job de casamento (E5) cria o `CANDIDATO`, mas não notifica ninguém | E7 (SSE) |
-| Escrow completo (`Lote` ganhar `FECHADO`/`DESPACHADO`/`ENTREGUE` no trigger de transição; `Pagamento`/`Repasse` criados de verdade) — **ainda não implementado**: a E5 (job de casamento) concluiu só a formação do `CANDIDATO`, não tocou nesses estados. Decisões de produto já resolvidas em 26/11/2026 (lote `FECHADO` é irreversível; `Pagamento` nasce `RETIDO` na adesão), prontas pra quando essa etapa for agendada | a definir |
+| ~~Escrow completo (`Lote` ganhar `FECHADO`/`DESPACHADO`/`ENTREGUE`; `Pagamento`/`Repasse` criados de verdade)~~ — **resolvido em 05/12/2026**: implementado como pré-requisito do F3 (`LotesService.fechar/despachar/entregar/marcarNaoDespachado`, migration `20261204120000`). Simulado (sem logística real) — `Pagamento` nasce no **fechamento** (quando `costShare` é finalmente conhecido), não na adesão como a decisão de 26/11 sugeria literalmente — ajuste explícito, aprovado antes de implementar | — |
 | `PERECIVEL_JANELA_DIAS` (7), `ALTO_VALOR_FATOR_QUANTIDADE_MINIMA` (2) e `REPUTACAO_PREFERENCIAL_MINIMA` (4) são constantes fixas em `src/casamento/casamento.constants.ts` (decisão explícita do usuário em 28/11/2026: configuráveis no código, não no banco) — sem painel/endpoint pra ajustar em runtime | — |
 | Acréscimos ao TCC: resultados v4, concorrência E4, usabilidade OE3, Pearson OE4 | Preencher após experimentos |
 
@@ -420,4 +424,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experime
 
 ---
 
-*Última atualização: 02/12/2026 — F2 (frontend: lotes e adesão) concluído, incluindo 2 endpoints novos de backend pra resolver lacuna de descoberta de lotes/histórico do comprador (sem migration nova). Próxima etapa: F3 (frontend: reputação) ou OE4, ou polimento visual do F1/F2, aguardando decisão do usuário*
+*Última atualização: 05/12/2026 — F3 (frontend: reputação) concluído, incluindo a máquina de estados de fechamento de lote (pré-requisito que faltava desde a E5) e correção de um bug real de RLS em Pagamento/Repasse. Próxima etapa: OE4, ou polimento visual do F1/F2/F3, aguardando decisão do usuário*
