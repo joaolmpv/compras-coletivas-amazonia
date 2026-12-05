@@ -140,10 +140,16 @@ export class AdesaoService {
     const tx = this.dbContext.getTx();
     const { skip, take } = skipTake(query);
     const include = {
+      // F3: avaliacao (so o id -- so pra decidir se mostra "avaliar" ou
+      // nao, sem expor nada da propria avaliacao aqui) e
+      // lote.motivoCancelamento (junto com status, pra saber se
+      // FORNECEDOR_NAO_DESPACHOU libera avaliacao mesmo cancelado).
+      avaliacao: { select: { id: true } },
       lote: {
         select: {
           status: true,
           totalCost: true,
+          motivoCancelamento: true,
           produto: { select: { name: true, unidadeComercial: true } },
           hub: { select: { name: true, city: true } },
         },

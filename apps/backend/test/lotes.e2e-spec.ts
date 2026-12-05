@@ -885,7 +885,8 @@ describe('LotesModule (e2e)', () => {
       expect(listaX.body.items.length).toBe(1);
       expect(listaX.body.items[0]).toMatchObject({
         quantidade: 10,
-        lote: { status: 'ABERTO', produto: { name: 'Produto pedidos A' } },
+        avaliacao: null,
+        lote: { status: 'ABERTO', motivoCancelamento: null, produto: { name: 'Produto pedidos A' } },
       });
     });
   });
