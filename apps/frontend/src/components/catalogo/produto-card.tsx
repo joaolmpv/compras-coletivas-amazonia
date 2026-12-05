@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Produto } from "@/lib/types";
 
@@ -27,6 +28,12 @@ export function ProdutoCard({ produto }: { produto: Produto }) {
           {formatadorPreco.format(produto.precoPorUnidade)} / {produto.unidadeComercial}
         </p>
         <p className="text-xs text-muted-foreground">{CATEGORIA_LABEL[produto.categoria]}</p>
+        <Link
+          href={`/fornecedores/${produto.fornecedorId}`}
+          className="block text-xs text-muted-foreground hover:text-foreground"
+        >
+          Ver perfil do fornecedor
+        </Link>
       </CardContent>
     </Card>
   );
