@@ -1408,6 +1408,97 @@ BEGIN
 END
 $$;
 
+-- --- Caso 23: OE4 (reputacao) -- app_service grava reputationScore e
+-- sentimentScore (migration 20261208100000) ---------------------------------
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_service;
+
+  UPDATE "Fornecedor" SET "reputationScore" = 0.87 WHERE id = 'test_fornecedor_1';
+  SELECT count(*) INTO cnt FROM "Fornecedor" WHERE id = 'test_fornecedor_1' AND "reputationScore" = 0.87;
+  PERFORM pg_temp.registrar('caso 23a: app_service UPDATE em Fornecedor.reputationScore funciona', cnt = 1);
+
+  UPDATE "Avaliacao" SET "sentimentScore" = 0.91 WHERE id = 'test_avaliacao_a';
+  SELECT count(*) INTO cnt FROM "Avaliacao" WHERE id = 'test_avaliacao_a' AND "sentimentScore" = 0.91;
+  PERFORM pg_temp.registrar('caso 23b: app_service UPDATE em Avaliacao.sentimentScore funciona', cnt = 1);
+
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  -- app_comprador nao tem GRANT nenhum de UPDATE em Fornecedor
+  -- (fornecedor_self_update e so pra app_fornecedor) -- defesa em
+  -- profundidade: so app_service escreve reputationScore.
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+  BEGIN
+    UPDATE "Fornecedor" SET "reputationScore" = 0.1 WHERE id = 'test_fornecedor_1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 23c: app_comprador UPDATE em Fornecedor.reputationScore bloqueado (sem GRANT)', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  -- app_comprador tem GRANT INSERT/SELECT em Avaliacao, mas sentimentScore
+  -- fica de fora (so app_service escreve) -- mesma logica de
+  -- costShare/PedidoLote.
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+  BEGIN
+    UPDATE "Avaliacao" SET "sentimentScore" = 0.1 WHERE id = 'test_avaliacao_a';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 23d: app_comprador UPDATE em Avaliacao.sentimentScore bloqueado (sem GRANT)', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+  cnt int;
+BEGIN
+  -- Achado real corrigido na migration 20261208110000: GRANT UPDATE em
+  -- Fornecedor pro proprio app_fornecedor era SEM lista de colunas (todas,
+  -- incluindo reputationScore) -- so a DTO da aplicacao impedia escrever
+  -- o proprio indice. Agora o GRANT so cobre "name", mesmo padrao de
+  -- defesa estrutural que costShare/sentimentScore ja tinham.
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+  BEGIN
+    UPDATE "Fornecedor" SET "reputationScore" = 0.99 WHERE id = 'test_fornecedor_1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar(
+    'caso 23e: app_fornecedor UPDATE em Fornecedor.reputationScore bloqueado (coluna nao concedida, migration 20261208110000)',
+    bloqueado
+  );
+
+  -- Regressao: o proprio fornecedor ainda consegue editar "name" (unico
+  -- uso real de fornecedor_self_update, PATCH /fornecedores/me).
+  UPDATE "Fornecedor" SET name = 'Fornecedor Teste RLS (renomeado)' WHERE id = 'test_fornecedor_1';
+  SELECT count(*) INTO cnt FROM "Fornecedor" WHERE id = 'test_fornecedor_1' AND name = 'Fornecedor Teste RLS (renomeado)';
+  PERFORM pg_temp.registrar('caso 23f: app_fornecedor ainda consegue UPDATE em Fornecedor.name (regressao)', cnt = 1);
+
+  RESET ROLE;
+END
+$$;
+
 -- --- Relatorio final e verificacao ------------------------------------------
 
 SELECT id, caso, status, detalhe FROM resultados_teste ORDER BY id;
