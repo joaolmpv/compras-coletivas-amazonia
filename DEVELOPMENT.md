@@ -21,10 +21,11 @@
 | OE1 v4/v4.1 — limiar adaptativo (D-A) + análise estatística | `feature/oe1-v4` | resultado honesto negativo, critério não atingido |
 | F2 — Frontend: lotes e adesão (+ 2 endpoints novos de backend) | `feature/be-f2-lotes-descoberta` + `feature/fe-f2-lotes` | build + lint limpos |
 | F3 — Frontend: reputação (+ fechamento de lote simulado, pré-requisito) | `feature/be-f3-fechamento-lote` + `feature/fe-f3-reputacao` | 219 unit + 100 e2e, test:rls 88/88 |
+| OE4 — Reputação (sentimento local + 4 métricas + índice composto) | `feature/be-oe4-reputacao` | Pearson r=0,9428, test:rls 94/94 |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — próxima (OE4, ou polimento visual do F1/F2/F3) aguarda decisão do usuário.
+Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Próxima etapa (D1, E6, E7, ou polimento visual) aguarda decisão do usuário. Prazo de código funcional: 09/12/2026.
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -90,7 +91,16 @@ Nenhuma etapa em andamento agora — próxima (OE4, ou polimento visual do F1/F2
 - Frontend: `/pedidos/[id]/avaliar` (form com estrelas via radio+label, sem JS) + link condicional em `/pedidos`; `/fornecedores/[id]` (perfil público, sem login — nome, reputationScore da OE4 sempre "ainda não calculado", histórico paginado de avaliações); link de descoberta no `ProdutoCard` do catálogo (F1)
 - `test:rls`: 81 → 88 casos (22a–22g); 219 unit + 100 e2e passando; `migrate diff --exit-code = 0`; testado fim-a-fim via curl (fornecedor → disponibilidade → comprador → intenção → casamento → confirmar → aderir → fechar → despachar → entregar → avaliar), dados de teste removidos do banco de dev ao final
 
-**F1, E5, OE1 v4, F2 e F3 encerrados.** Próxima etapa: OE4, ou polimento visual do F1/F2/F3 — aguardando decisão do usuário.
+### OE4 — O que já foi feito (branch `feature/be-oe4-reputacao`, 08/12/2026)
+- API de sentimento trocada 2x por decisão do usuário: Google Cloud NL (billing pré-pago inviável) → HuggingFace Inference API (grátis) → **transformers.js local**, depois de testar de verdade contra a conta real e confirmar `402 Purchase pre-paid credits` em 3 modelos (a rota "Inference Providers" da HF não tem mais tier grátis). Mesmo modelo do enunciado, rodando via ONNX, sem rede em runtime
+- 4 métricas operacionais com 2 ajustes forçados pelo schema real (sem `ACEITA`/`RECUSADA` em `IntencaoCompra`; sem `updatedAt` em `Lote`) — fórmulas exatas em `docs/oe4-parametros.md`
+- Índice composto com pesos 30/20/20/15/15 (decisão do usuário, substitui a fórmula `0,4/0,6` do enunciado)
+- 50 fornecedores simulados com parâmetro oculto de qualidade (`thetaF`) nunca usado em nenhum score — mesma metodologia de validação sintética do OE1
+- **Resultado honesto (primeira execução, sem reajuste): Pearson r = 0,9428 — critério ≥0,6 atingido**
+- Achado real de RLS: `GRANT UPDATE` em `Fornecedor` pro `app_fornecedor` sem lista de colunas (cobria `reputationScore`, só a DTO protegia) — corrigido
+- `test:rls`: 88 → 94 casos; unit ≥70% nos services reais (63% agregado na pasta, por causa dos 2 scripts standalone — documentado, não escondido)
+
+**F1, E5, OE1 v4, F2, F3 e OE4 encerrados — os 4 OEs do TCC com critério avaliado.** Próxima etapa: D1 (deploy), E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual — aguardando decisão do usuário. Prazo de código funcional: 09/12/2026.
 
 ---
 
@@ -195,13 +205,12 @@ Nenhuma etapa em andamento agora — próxima (OE4, ou polimento visual do F1/F2
 3. ✅ Histórico de avaliações públicas
 4. ✅ Pré-requisito de backend (máquina de estados de fechamento de lote) — ver seção "F3 — O que já foi feito" acima
 
-#### OE4 — Reputação (branch: `feature/be-oe4-reputacao`)
-1. Integração Google Cloud NL API (análise de sentimento)
-2. 4 métricas operacionais do banco (taxa entrega no prazo, índice cancelamento, pontualidade despacho, fidelidade quantidade)
-3. Índice composto: `score = 0.4 * sentimento + 0.6 * media_metricas`
-4. 20+ avaliações simuladas por fornecedor
-5. Calcular correlação de Pearson (critério ≥0,6)
-6. **PARAR e aguardar aprovação**
+#### OE4 — Reputação (branch: `feature/be-oe4-reputacao`) ✅ concluído (08/12/2026)
+1. ✅ Análise de sentimento — trocado de Google Cloud NL (enunciado original) pra transformers.js local, ver `docs/oe4-parametros.md` seção 1
+2. ✅ 4 métricas operacionais do banco (2 ajustadas pro schema real, ver seção 2 do doc)
+3. ✅ Índice composto — pesos 30/20/20/15/15 (decisão do usuário, substitui a fórmula do enunciado)
+4. ✅ 20+ avaliações simuladas por fornecedor (50 fornecedores, verdade oculta `thetaF`)
+5. ✅ Correlação de Pearson — **r = 0,9428, critério ≥0,6 atingido**
 
 #### D1 — Deploy Supabase (branch: `feature/d1-deploy`)
 1. Novo projeto Supabase (não o projeto de testes E1)
@@ -284,4 +293,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py
 
 ---
 
-*Última atualização: 05/12/2026 — F3 (frontend: reputação) concluído, incluindo a máquina de estados de fechamento de lote (pré-requisito) e correção de um bug real de RLS em Pagamento/Repasse. Próxima etapa: OE4, ou polimento visual do F1/F2/F3, aguardando decisão do usuário*
+*Última atualização: 08/12/2026 — OE4 (reputação) concluído, Pearson r=0,9428 (critério ≥0,6 atingido). Os 4 OEs do TCC estão com critério avaliado. Próxima etapa: D1 (deploy), E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é 09/12/2026*
