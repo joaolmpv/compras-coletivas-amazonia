@@ -22,10 +22,11 @@
 | F2 — Frontend: lotes e adesão (+ 2 endpoints novos de backend) | `feature/be-f2-lotes-descoberta` + `feature/fe-f2-lotes` | build + lint limpos |
 | F3 — Frontend: reputação (+ fechamento de lote simulado, pré-requisito) | `feature/be-f3-fechamento-lote` + `feature/fe-f3-reputacao` | 219 unit + 100 e2e, test:rls 88/88 |
 | OE4 — Reputação (sentimento local + 4 métricas + índice composto) | `feature/be-oe4-reputacao` | Pearson r=0,9428, test:rls 94/94 |
+| D1 — Deploy no Supabase (+ 3 achados reais de permissão corrigidos) | `feature/d1-deploy` | test:rls 94/94 contra o Supabase |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Próxima etapa (D1, E6, E7, ou polimento visual) aguarda decisão do usuário. Prazo de código funcional: 09/12/2026.
+Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos) e o backend está deployado num projeto Supabase real. Próxima etapa (E6, E7, ou polimento visual) aguarda decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -100,7 +101,14 @@ Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avalia
 - Achado real de RLS: `GRANT UPDATE` em `Fornecedor` pro `app_fornecedor` sem lista de colunas (cobria `reputationScore`, só a DTO protegia) — corrigido
 - `test:rls`: 88 → 94 casos; unit ≥70% nos services reais (63% agregado na pasta, por causa dos 2 scripts standalone — documentado, não escondido)
 
-**F1, E5, OE1 v4, F2, F3 e OE4 encerrados — os 4 OEs do TCC com critério avaliado.** Próxima etapa: D1 (deploy), E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual — aguardando decisão do usuário. Prazo de código funcional: 09/12/2026.
+### D1 — O que já foi feito (branch `feature/d1-deploy`, 09/12/2026)
+- Projeto Supabase novo (não o de testes da E1); `migrate deploy` pela porta 5432 direta (este ambiente só alcança a 6543/pooler em modo transação, que trava o `migrate deploy` — advisory locks não funcionam nesse modo)
+- 2 correções manuais de privilégio antes das migrations passarem (GRANT dos roles `app_*` a `postgres`; `GRANT CREATE ON SCHEMA public TO app_definer`, revogado depois) — documentadas em `docs/deploy-supabase.md`
+- **3 achados reais pós-deploy, corrigidos**: `DATABASE_URL` autenticando como `postgres` (BYPASSRLS por padrão no Supabase — quebraria o fail-closed) corrigido pra `app_backend`; `anon`/`authenticated` com GRANT automático em toda tabela (`ALTER DEFAULT PRIVILEGES` que o Supabase já configura) revogado em migration condicional; `Usuario`/`SessaoRefreshToken`/`LogAuditoria` com RLS habilitada sem política nenhuma (quebrava login) corrigido restaurando o desenho original
+- `test:rls`: 94/94 contra o Supabase (mesmo número do local); smoke test real (cadastro + login + catálogo) rodado e limpo depois
+- Código não usa as chaves `SUPABASE_PUBLISHABLE_KEY`/`SUPABASE_SECRET_KEY` — só `DATABASE_URL`/`DIRECT_URL` via Prisma
+
+**F1, E5, OE1 v4, F2, F3, OE4 e D1 encerrados — os 4 OEs do TCC com critério avaliado, backend deployado num Supabase real.** Próxima etapa: E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual — aguardando decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
 
 ---
 
@@ -212,12 +220,11 @@ Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avalia
 4. ✅ 20+ avaliações simuladas por fornecedor (50 fornecedores, verdade oculta `thetaF`)
 5. ✅ Correlação de Pearson — **r = 0,9428, critério ≥0,6 atingido**
 
-#### D1 — Deploy Supabase (branch: `feature/d1-deploy`)
-1. Novo projeto Supabase (não o projeto de testes E1)
-2. `.env` com variáveis (nunca no git)
-3. Migrations aplicadas
-4. Smoke test: auth + catálogo no ambiente
-5. **PARAR e aguardar aprovação**
+#### D1 — Deploy Supabase (branch: `feature/d1-deploy`) ✅ concluído (09/12/2026)
+1. ✅ Novo projeto Supabase (não o projeto de testes E1)
+2. ✅ `.env` com variáveis (nunca no git) — `DATABASE_URL` como `app_backend`, não `postgres` (ver achado 1 em `docs/deploy-supabase.md`)
+3. ✅ Migrations aplicadas (+ 2 migrations novas de correção pós-deploy)
+4. ✅ Smoke test: auth + catálogo no ambiente real
 
 #### E6 — Auditoria (branch: `feature/be-e6-auditoria`)
 1. Hash encadeado em `LogAuditoria` (calculado por `app_service` no INSERT)
@@ -293,4 +300,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py
 
 ---
 
-*Última atualização: 08/12/2026 — OE4 (reputação) concluído, Pearson r=0,9428 (critério ≥0,6 atingido). Os 4 OEs do TCC estão com critério avaliado. Próxima etapa: D1 (deploy), E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é 09/12/2026*
+*Última atualização: 09/12/2026 — D1 (deploy no Supabase) concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
