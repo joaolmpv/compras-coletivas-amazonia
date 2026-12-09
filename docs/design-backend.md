@@ -1408,32 +1408,33 @@ intuitivo supor.
    nesse role, não em `app_comprador`/`app_service` — ver 12.1.2 para o
    roteamento exato por rota.
 
-### ❓ Pergunta em aberto para a E6
+### ✅ E6 resolvida (09/12/2026) — ver `docs/e6-auditoria.md` para o histórico completo
 
 **Quem calcula o hash encadeado do `LogAuditoria` se `app_service` só tem
-`INSERT`?** A seção 6 descreve a cadeia de hash (`hashAnterior`/
-`hashAtual`) como calculada com um `pg_advisory_xact_lock` + leitura da
-última linha antes de inserir a próxima — mas ler a última linha é um
-`SELECT`, e `app_service` (o role que grava a maior parte dos eventos
-auditáveis: fechamento de lote, pagamento, repasse) **não tem `SELECT` em
-`LogAuditoria`**, só `INSERT` (seção 12.1.1, decisão aprovada). Três
-saídas possíveis, nenhuma escolhida aqui:
+`INSERT`?** Resolvida com a **opção B** (aprovada pelo usuário): função
+`fn_registrar_auditoria`, `SECURITY DEFINER`, dona `app_definer` (ganha
+`SELECT`+`INSERT` só pra esta função operar); `app_service`/`app_auth`
+ganham apenas `EXECUTE`, nunca `SELECT` direto na tabela (confirmado por
+`test:rls` casos 24a/24b/24f). `app_admin` ganha `SELECT` direto (D-E,
+admin vê tudo) pro endpoint de verificação de integridade.
 
-**A.** Conceder `SELECT` em `LogAuditoria` para `app_service` também (quebra
-um pouco o princípio "mínimo necessário", mas é pouco risco — `SELECT`
-numa tabela append-only não vaza nada que escrita não já exigisse ler).
-
-**B.** O cálculo do hash roda dentro de uma função `SECURITY DEFINER`
-(dono com `SELECT`+`INSERT`, chamada por `app_service` via `EXECUTE`) —
-mesmo padrão já usado em `fn_breakdown_lote`/`app_definer`, aplicado aqui
-a um papel de "escritor de auditoria".
-
-**C.** O hash é calculado na aplicação (NestJS), não no Postgres — o
-interceptor de auditoria já precisa ter lido o estado anterior pra outros
-fins; `app_service` só faz o `INSERT` com os valores já calculados. Isso
-move a corrida de concorrência (duas transações calculando o "hash
-anterior" ao mesmo tempo) para fora do banco, onde é mais difícil
-serializar com um `pg_advisory_xact_lock`.
+A implementação real exigiu **3 correções sucessivas**, cada uma pega por
+um teste real (não hipotético) antes de qualquer dado de produção existir
+— ver `docs/e6-auditoria.md` seção 2 para o detalhamento causal completo:
+1. `timestamptz::text` depende do `TimeZone` da sessão chamadora —
+   `createdAt` é `timestamp(3)` **sem** timezone (mapeamento padrão do
+   Prisma pra `DateTime`), então o hash calculado sobre a representação
+   COM offset nunca batia com a releitura (SEM offset) depois de gravado.
+2. Mesmo corrigido o tipo, a COLUNA é `timestamp(3)` (milissegundos) mas a
+   variável usava a precisão padrão do PL/pgSQL (microssegundos) — o
+   arredondamento no `INSERT` acontecia DEPOIS do hash já calculado.
+3. `now()` fica congelado no início da TRANSAÇÃO (não da chamada da
+   função) e era lido até antes do `pg_advisory_xact_lock` — sob
+   concorrência real (confirmado rodando os e2e com workers Jest em
+   paralelo: `AuditoriaService.verificarCadeia` devolveu `integra: false`
+   em dados 100% legítimos), a ordem por `createdAt` discordava da ordem
+   real de encadeamento. Trocado para `clock_timestamp()`, lido DEPOIS do
+   lock.
 
 ---
 

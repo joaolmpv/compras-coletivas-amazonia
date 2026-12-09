@@ -54,6 +54,13 @@
 --      sempre faz RETURNING, exige GRANT SELECT alem de INSERT); app_service
 --      marca IntencaoCompra como CASADA; DocumentoSimulado isolado de
 --      app_comprador, visivel a app_admin.
+--  24. fn_registrar_auditoria (E6): so app_service/app_auth tem EXECUTE
+--      (app_fornecedor/app_comprador bloqueados); hashAnterior gravado bate
+--      com o hashAtual da ultima linha ANTES da chamada; hashAtual gravado
+--      bate com sha256(hashAnterior||entidade||entidadeId||acao||dadosDepois||createdAt);
+--      app_admin le LogAuditoria direto (GRANT SELECT); app_service NAO
+--      tem SELECT direto na tabela (so a funcao, SECURITY DEFINER, le por
+--      dentro com privilegio de app_definer).
 
 BEGIN;
 
@@ -1496,6 +1503,106 @@ BEGIN
   PERFORM pg_temp.registrar('caso 23f: app_fornecedor ainda consegue UPDATE em Fornecedor.name (regressao)', cnt = 1);
 
   RESET ROLE;
+END
+$$;
+
+-- --- Caso 24: fn_registrar_auditoria (E6, hash encadeado) ------------------
+
+DO $$
+DECLARE
+  bloqueado boolean;
+  hash_anterior_esperado text;
+  nova_id text;
+  dados_texto text;
+  created_texto text;
+  hash_gravado text;
+  hash_anterior_gravado text;
+  hash_recalculado text;
+  cnt int;
+BEGIN
+  -- 24a/24b: so app_service/app_auth tem EXECUTE (migration 20261209120000)
+  -- -- app_fornecedor/app_comprador bloqueados, mesmo sabendo entidade/acao
+  -- validos (nao e um erro de dados, e privilegio).
+  SET LOCAL ROLE app_fornecedor;
+  bloqueado := false;
+  BEGIN
+    PERFORM fn_registrar_auditoria('Teste', 't-rls-24', 'CRIAR', NULL, '{}'::jsonb);
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  RESET ROLE;
+  PERFORM pg_temp.registrar('caso 24a: app_fornecedor sem EXECUTE em fn_registrar_auditoria', bloqueado);
+
+  SET LOCAL ROLE app_comprador;
+  bloqueado := false;
+  BEGIN
+    PERFORM fn_registrar_auditoria('Teste', 't-rls-24', 'CRIAR', NULL, '{}'::jsonb);
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  RESET ROLE;
+  PERFORM pg_temp.registrar('caso 24b: app_comprador sem EXECUTE em fn_registrar_auditoria', bloqueado);
+
+  -- 24c/24d: app_service TEM EXECUTE -- o elo gravado precisa encadear com
+  -- o que ja existia (hashAnterior = hashAtual da ultima linha ANTES desta
+  -- chamada, capturado agora, antes de chamar) e o hashAtual gravado
+  -- precisa ser recalculavel com a MESMA receita que AuditoriaService.
+  -- verificarCadeia usa (leitura ::text direta, nao o valor desserializado
+  -- pelo Prisma/JS).
+  SELECT "hashAtual" INTO hash_anterior_esperado FROM "LogAuditoria" ORDER BY "createdAt" DESC, id DESC LIMIT 1;
+
+  SET LOCAL ROLE app_service;
+  SELECT id INTO nova_id FROM fn_registrar_auditoria('Teste', 't-rls-24', 'CRIAR', NULL, '{"x":1}'::jsonb);
+  RESET ROLE;
+
+  -- Mesmo cuidado de AuditoriaService.verificarCadeia: "createdAt"::text
+  -- depende do TimeZone da SESSAO que faz o cast -- a funcao calculou o
+  -- hashAtual com TimeZone='UTC' fixo (migration 20261209121000); sem
+  -- fixar aqui tambem, esta sessao de teste (psql, TimeZone do SO) leria
+  -- uma string de data DIFERENTE da que foi usada no calculo, e o
+  -- recalculo abaixo nunca bateria -- nao seria um bug de verdade, so uma
+  -- leitura inconsistente. Achado real: a PRIMEIRA execucao deste caso,
+  -- sem este SET, falhou exatamente assim.
+  SET LOCAL TIME ZONE 'UTC';
+  SELECT "dadosDepois"::text, "createdAt"::text, "hashAnterior", "hashAtual"
+    INTO dados_texto, created_texto, hash_anterior_gravado, hash_gravado
+    FROM "LogAuditoria" WHERE id = nova_id;
+
+  hash_recalculado := encode(
+    sha256((hash_anterior_gravado || 'Teste' || 't-rls-24' || 'CRIAR' || dados_texto || created_texto)::bytea),
+    'hex'
+  );
+
+  PERFORM pg_temp.registrar(
+    'caso 24c: fn_registrar_auditoria encadeia hashAnterior = hashAtual da ultima linha',
+    hash_anterior_gravado = hash_anterior_esperado
+  );
+  PERFORM pg_temp.registrar(
+    'caso 24d: hashAtual gravado bate com sha256(hashAnterior||entidade||entidadeId||acao||dadosDepois||createdAt)',
+    hash_gravado = hash_recalculado
+  );
+
+  -- 24e/24f: app_admin le LogAuditoria direto (D-E: admin ve tudo);
+  -- app_service NAO tem SELECT direto na tabela -- so chega aos dados
+  -- atraves da funcao SECURITY DEFINER (que le com privilegio de
+  -- app_definer, nao do caller).
+  SET LOCAL ROLE app_admin;
+  SELECT count(*) INTO cnt FROM "LogAuditoria";
+  RESET ROLE;
+  PERFORM pg_temp.registrar('caso 24e: app_admin SELECT direto em LogAuditoria funciona', cnt >= 1);
+
+  SET LOCAL ROLE app_service;
+  bloqueado := false;
+  BEGIN
+    PERFORM count(*) FROM "LogAuditoria";
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  RESET ROLE;
+  PERFORM pg_temp.registrar(
+    'caso 24f: app_service SEM SELECT direto em LogAuditoria (so via funcao SECURITY DEFINER)',
+    bloqueado
+  );
 END
 $$;
 

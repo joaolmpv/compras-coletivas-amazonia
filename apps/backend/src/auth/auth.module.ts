@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { AuditoriaModule } from '../auditoria/auditoria.module';
 
 @Module({
   imports: [
@@ -12,6 +13,10 @@ import { JwtAuthGuard } from './jwt-auth.guard';
       // mais estrito que `string` -- aceita o mesmo formato em runtime.
       signOptions: { expiresIn: (process.env.JWT_EXPIRES_IN ?? '15m') as any },
     }),
+    // E6 -- AuthService audita login/refresh/refresh reusado/logout.
+    // AuditoriaModule NAO importa AuthModule de volta (ver comentario em
+    // auditoria.module.ts) -- sem ciclo.
+    AuditoriaModule,
   ],
   controllers: [AuthController],
   // DbContextService NAO e provido aqui -- vem do CommonModule (@Global(),

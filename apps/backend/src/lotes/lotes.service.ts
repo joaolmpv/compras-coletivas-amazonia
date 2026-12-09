@@ -5,12 +5,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppException } from '../common/app-exception';
 import { paginar, skipTake, type Paginado } from '../common/pagination';
 import type { ListarLotesQuery } from './dto/lote.dto';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 
 @Injectable()
 export class LotesService {
   constructor(
     @Inject(DbContextService) private readonly dbContext: DbContextService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
   ) {}
 
   /** Sem filtro de fornecedorId no WHERE -- a politica lote_select_fornecedor
@@ -43,25 +45,48 @@ export class LotesService {
    * que ja e 'ABERTO' (OLD = NEW), e o trigger deixa passar por nao ser
    * uma mudanca de estado. Por isso a checagem de precondicao aqui, ANTES
    * do UPDATE -- achado real pelo proprio teste e2e. */
-  async confirmar(id: string) {
+  async confirmar(id: string, atorId: string) {
     await this.exigirStatus(id, 'CANDIDATO');
     const tx = this.dbContext.getTx();
     try {
-      return await tx.lote.update({ where: { id }, data: { status: 'ABERTO' } });
+      const atualizado = await tx.lote.update({ where: { id }, data: { status: 'ABERTO' } });
+      // E6 -- auditoria exige EXECUTE em fn_registrar_auditoria, que so
+      // app_service/app_auth tem (nunca app_fornecedor) -- troca de role
+      // SO pra esta chamada, DENTRO da mesma transacao (SET LOCAL, nunca
+      // vaza pro resto da conexao), depois do UPDATE ja ter rodado sob RLS
+      // normal de app_fornecedor.
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      await this.auditoria.registrar(tx, {
+        entidade: 'Lote',
+        entidadeId: id,
+        acao: 'CONFIRMAR',
+        atorId,
+        dadosDepois: { status: atualizado.status },
+      });
+      return atualizado;
     } catch (err) {
       throw this.mapErro(err);
     }
   }
 
   /** CANDIDATO -> CANCELADO (FORNECEDOR_RECUSOU). Mesma logica de confirmar. */
-  async recusar(id: string) {
+  async recusar(id: string, atorId: string) {
     await this.exigirStatus(id, 'CANDIDATO');
     const tx = this.dbContext.getTx();
     try {
-      return await tx.lote.update({
+      const atualizado = await tx.lote.update({
         where: { id },
         data: { status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' },
       });
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      await this.auditoria.registrar(tx, {
+        entidade: 'Lote',
+        entidadeId: id,
+        acao: 'RECUSAR',
+        atorId,
+        dadosDepois: { status: atualizado.status, motivoCancelamento: atualizado.motivoCancelamento },
+      });
+      return atualizado;
     } catch (err) {
       throw this.mapErro(err);
     }
@@ -75,7 +100,7 @@ export class LotesService {
    * CasamentoService.executar), porque calcular totalCost/costShare e
    * criar Pagamento exige privilegio que app_fornecedor nao tem e nao
    * devia ter (seria o fornecedor se auto-atribuindo o proprio custo). */
-  async fechar(id: string) {
+  async fechar(id: string, atorId: string) {
     await this.exigirStatus(id, 'ABERTO');
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
@@ -103,6 +128,14 @@ export class LotesService {
           });
         }
 
+        await this.auditoria.registrar(tx, {
+          entidade: 'Lote',
+          entidadeId: id,
+          acao: 'FECHAR',
+          atorId,
+          dadosDepois: { status: atualizado.status, totalCost: atualizado.totalCost },
+        });
+
         return atualizado;
       } catch (err) {
         throw this.mapErro(err);
@@ -112,15 +145,23 @@ export class LotesService {
 
   /** FECHADO -> DESPACHADO. Sem efeito em Pagamento/Repasse -- so marca
    * quando o despacho aconteceu (simulado). */
-  async despachar(id: string) {
+  async despachar(id: string, atorId: string) {
     await this.exigirStatus(id, 'FECHADO');
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
       try {
-        return await tx.lote.update({
+        const atualizado = await tx.lote.update({
           where: { id },
           data: { status: 'DESPACHADO', dispatchDate: new Date() },
         });
+        await this.auditoria.registrar(tx, {
+          entidade: 'Lote',
+          entidadeId: id,
+          acao: 'DESPACHAR',
+          atorId,
+          dadosDepois: { status: atualizado.status, dispatchDate: atualizado.dispatchDate },
+        });
+        return atualizado;
       } catch (err) {
         throw this.mapErro(err);
       }
@@ -132,7 +173,7 @@ export class LotesService {
    * fornecedor (D-B/design-backend.md 5.2: Repasse nasce quando o Lote
    * entra ENTREGUE). E o que desbloqueia POST /avaliacoes de verdade
    * (fn_avaliacao_requer_entregue exige Lote ENTREGUE). */
-  async entregar(id: string) {
+  async entregar(id: string, atorId: string) {
     await this.exigirStatus(id, 'DESPACHADO');
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
@@ -148,8 +189,16 @@ export class LotesService {
 
         const pagamentos = await tx.pagamento.findMany({ where: { pedidoLoteId: { in: pedidoIds } } });
         const valorTotal = pagamentos.reduce((acc, p) => acc + p.valor, 0);
-        await tx.repasse.create({
+        const repasse = await tx.repasse.create({
           data: { loteId: id, fornecedorId: lote.fornecedorId, valorTotal, status: 'AGUARDANDO' },
+        });
+
+        await this.auditoria.registrar(tx, {
+          entidade: 'Lote',
+          entidadeId: id,
+          acao: 'ENTREGAR',
+          atorId,
+          dadosDepois: { status: lote.status, repasseId: repasse.id, valorTotal: repasse.valorTotal },
         });
 
         return lote;
@@ -163,7 +212,7 @@ export class LotesService {
    * o lote (escrow ja criado) mas nao despachou de fato. Reembolsa os
    * Pagamento RETIDO. E o outro caminho que libera avaliacao (so este
    * motivo especifico, ver enum MotivoCancelamento). */
-  async marcarNaoDespachado(id: string) {
+  async marcarNaoDespachado(id: string, atorId: string) {
     await this.exigirStatus(id, 'FECHADO');
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
@@ -177,6 +226,14 @@ export class LotesService {
         await tx.pagamento.updateMany({
           where: { pedidoLoteId: { in: pedidos.map((p) => p.id) }, status: 'RETIDO' },
           data: { status: 'REEMBOLSADO' },
+        });
+
+        await this.auditoria.registrar(tx, {
+          entidade: 'Lote',
+          entidadeId: id,
+          acao: 'MARCAR_NAO_DESPACHADO',
+          atorId,
+          dadosDepois: { status: lote.status, motivoCancelamento: lote.motivoCancelamento },
         });
 
         return lote;

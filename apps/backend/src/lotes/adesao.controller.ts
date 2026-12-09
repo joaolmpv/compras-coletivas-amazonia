@@ -23,7 +23,7 @@ export class AdesaoController {
     @CurrentPrincipal() principal: Principal,
     @Body(new ZodValidationPipe(AderirLoteSchema)) dto: AderirLoteDto,
   ) {
-    return this.adesao.aderir(principal.perfilId!, id, dto);
+    return this.adesao.aderir(principal.perfilId!, id, dto, principal.sub);
   }
 
   @Get(':id/breakdown')

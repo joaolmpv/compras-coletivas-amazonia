@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { CategoriaProduto, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   PERECIVEL_JANELA_DIAS,
   ALTO_VALOR_FATOR_QUANTIDADE_MINIMA,
@@ -34,7 +35,10 @@ export type ResultadoCasamento = {
 export class CasamentoService {
   private readonly logger = new Logger(CasamentoService.name);
 
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
+  ) {}
 
   @Cron(CronExpression.EVERY_HOUR)
   async executarAgendado(): Promise<void> {
@@ -207,6 +211,23 @@ export class CasamentoService {
     await tx.intencaoCompra.updateMany({
       where: { id: { in: candidato.intencaoIds } },
       data: { status: 'CASADA' },
+    });
+
+    // E6 -- atorId null (job automatico, ver design-backend.md secao 6):
+    // criado tanto via @Cron quanto via disparo manual do admin, nunca via
+    // uma identidade de usuario especifica.
+    await this.auditoria.registrar(tx, {
+      entidade: 'Lote',
+      entidadeId: lote.id,
+      acao: 'CRIAR',
+      atorId: null,
+      dadosDepois: {
+        status: lote.status,
+        fornecedorId: lote.fornecedorId,
+        produtoId: lote.produtoId,
+        hubId: lote.hubId,
+        totalQuantidade: lote.totalQuantidade,
+      },
     });
 
     return lote.id;

@@ -7,6 +7,7 @@ function buildTxMock() {
     lote: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     pedidoLote: { create: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     $queryRaw: jest.fn(),
+    $executeRawUnsafe: jest.fn(),
   };
 }
 
@@ -27,13 +28,15 @@ function loteNaoAberto() {
 
 describe('AdesaoService', () => {
   let tx: ReturnType<typeof buildTxMock>;
+  let auditoria: { registrar: jest.Mock };
   let service: AdesaoService;
 
   beforeEach(() => {
     tx = buildTxMock();
     const dbContext = new DbContextService();
     dbContext.tx = tx as never;
-    service = new AdesaoService(dbContext);
+    auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+    service = new AdesaoService(dbContext, auditoria as never);
   });
 
   describe('aderir', () => {
@@ -41,17 +44,23 @@ describe('AdesaoService', () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
       tx.pedidoLote.create.mockResolvedValue({ id: 'pl1', loteId: 'l1', compradorId: 'c1', quantidade: 10 });
 
-      const resultado = await service.aderir('c1', 'l1', { quantidade: 10 });
+      const resultado = await service.aderir('c1', 'l1', { quantidade: 10 }, 'usr-1');
 
       expect(resultado).toEqual({ id: 'pl1', loteId: 'l1', compradorId: 'c1', quantidade: 10 });
       expect(tx.pedidoLote.create).toHaveBeenCalledWith({
         data: { loteId: 'l1', compradorId: 'c1', quantidade: 10 },
       });
+      // E6 -- so app_service tem EXECUTE em fn_registrar_auditoria.
+      expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SET LOCAL ROLE app_service');
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'PedidoLote', entidadeId: 'pl1', acao: 'CRIAR', atorId: 'usr-1' }),
+      );
     });
 
     it('rejeita com RECURSO_NAO_ENCONTRADO quando o lote nao existe', async () => {
       tx.lote.findUnique.mockResolvedValue(null);
-      await expect(service.aderir('c1', 'l-inexistente', { quantidade: 10 })).rejects.toMatchObject({
+      await expect(service.aderir('c1', 'l-inexistente', { quantidade: 10 }, 'usr-1')).rejects.toMatchObject({
         code: 'RECURSO_NAO_ENCONTRADO',
       });
       expect(tx.pedidoLote.create).not.toHaveBeenCalled();
@@ -59,7 +68,7 @@ describe('AdesaoService', () => {
 
     it('rejeita com LOTE_JA_FECHADO (sem nem tentar o INSERT) quando o lote nao esta ABERTO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
-      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 }, 'usr-1')).rejects.toMatchObject({
         code: 'LOTE_JA_FECHADO',
       });
       expect(tx.pedidoLote.create).not.toHaveBeenCalled();
@@ -68,7 +77,7 @@ describe('AdesaoService', () => {
     it('mapeia P2025 do INSERT (corrida) para RECURSO_NAO_ENCONTRADO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
       tx.pedidoLote.create.mockRejectedValue(p2025());
-      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 }, 'usr-1')).rejects.toMatchObject({
         code: 'RECURSO_NAO_ENCONTRADO',
       });
     });
@@ -76,7 +85,7 @@ describe('AdesaoService', () => {
     it('mapeia P2002 (unique loteId+compradorId) para COMPRADOR_JA_ADERIU', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
       tx.pedidoLote.create.mockRejectedValue(p2002());
-      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 }, 'usr-1')).rejects.toMatchObject({
         code: 'COMPRADOR_JA_ADERIU',
       });
     });
@@ -84,7 +93,7 @@ describe('AdesaoService', () => {
     it('mapeia rejeicao do trigger (corrida: lote fechou entre o check e o insert) para LOTE_JA_FECHADO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
       tx.pedidoLote.create.mockRejectedValue(loteNaoAberto());
-      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toMatchObject({
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 }, 'usr-1')).rejects.toMatchObject({
         code: 'LOTE_JA_FECHADO',
       });
     });
@@ -92,7 +101,7 @@ describe('AdesaoService', () => {
     it('propaga erros que nao sao mapeados', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
       tx.pedidoLote.create.mockRejectedValue(new Error('boom'));
-      await expect(service.aderir('c1', 'l1', { quantidade: 10 })).rejects.toThrow('boom');
+      await expect(service.aderir('c1', 'l1', { quantidade: 10 }, 'usr-1')).rejects.toThrow('boom');
     });
   });
 

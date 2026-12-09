@@ -13,6 +13,7 @@ import { LotesModule } from './lotes/lotes.module';
 import { CasamentoModule } from './casamento/casamento.module';
 import { AvaliacoesModule } from './avaliacoes/avaliacoes.module';
 import { ReputacaoModule } from './reputacao/reputacao.module';
+import { AuditoriaModule } from './auditoria/auditoria.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { ReputacaoModule } from './reputacao/reputacao.module';
     CasamentoModule,
     AvaliacoesModule,
     ReputacaoModule,
+    AuditoriaModule,
   ],
   controllers: [AppController],
   providers: [

@@ -24,6 +24,7 @@ describe('AuthService', () => {
   let dbContext: DbContextService;
   let jwt: JwtService;
   let prisma: { $transaction: jest.Mock };
+  let auditoria: { registrar: jest.Mock };
   let service: AuthService;
 
   beforeEach(() => {
@@ -36,7 +37,11 @@ describe('AuthService', () => {
     // produção, e uma conexao separada; para o teste so precisamos que o
     // callback rode e chegue em sessaoRefreshToken.updateMany).
     prisma = { $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb({ ...tx, $executeRawUnsafe: jest.fn() })) };
-    service = new AuthService(dbContext, jwt, prisma as never);
+    // E6 -- AuditoriaService mockado: estes testes verificam o comportamento
+    // de auth (tokens, RLS, deteccao de reuso), nao a gravacao de auditoria
+    // em si (isso e testado em auditoria.service.spec.ts).
+    auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+    service = new AuthService(dbContext, jwt, prisma as never, auditoria as never);
   });
 
   describe('cadastrarComprador', () => {
@@ -114,6 +119,11 @@ describe('AuthService', () => {
       expect(typeof resultado.refreshToken).toBe('string');
       expect(jwt.sign).toHaveBeenCalledWith({ sub: 'usr-1', role: 'COMPRADOR', perfilId: 'comp-1' });
       expect(tx.sessaoRefreshToken.create).toHaveBeenCalledTimes(1);
+      // E6 -- registra LOGIN na mesma transacao (tx), nunca numa transacao nova.
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Auth', entidadeId: 'usr-1', acao: 'LOGIN', atorId: 'usr-1' }),
+      );
     });
 
     it('rejeita com CREDENCIAIS_INVALIDAS quando o usuario nao existe', async () => {
@@ -161,6 +171,10 @@ describe('AuthService', () => {
       expect(tx.sessaoRefreshToken.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: 'sess-1' }, data: { usedAt: expect.any(Date) } }),
       );
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Auth', entidadeId: 'usr-1', acao: 'REFRESH', atorId: 'usr-1' }),
+      );
     });
 
     it('detecta reuso (usedAt ja setado) e revoga a familia inteira', async () => {
@@ -180,6 +194,19 @@ describe('AuthService', () => {
         where: { familiaId: 'fam-1', revokedAt: null },
         data: { revokedAt: expect.any(Date) },
       });
+      // revogarFamiliaIndependente roda na transacao PROPRIA (nao a `tx`
+      // do request) -- so verifica que a auditoria foi chamada com algum
+      // client + os dados certos, nao a identidade exata do objeto.
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          entidade: 'Auth',
+          entidadeId: 'usr-1',
+          acao: 'REFRESH_REUSO_DETECTADO',
+          atorId: 'usr-1',
+          dadosDepois: { familiaId: 'fam-1' },
+        }),
+      );
     });
 
     it('rejeita quando o token nao existe', async () => {
@@ -214,7 +241,7 @@ describe('AuthService', () => {
 
   describe('logout', () => {
     it('revoga a sessao encontrada', async () => {
-      tx.sessaoRefreshToken.findUnique.mockResolvedValue({ id: 'sess-1' });
+      tx.sessaoRefreshToken.findUnique.mockResolvedValue({ id: 'sess-1', usuarioId: 'usr-1', familiaId: 'fam-1' });
       tx.sessaoRefreshToken.update.mockResolvedValue({});
 
       await service.logout('token-plano');
@@ -223,6 +250,10 @@ describe('AuthService', () => {
         where: { id: 'sess-1' },
         data: { revokedAt: expect.any(Date) },
       });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Auth', entidadeId: 'usr-1', acao: 'LOGOUT', atorId: 'usr-1' }),
+      );
     });
 
     it('rejeita com REFRESH_TOKEN_INVALIDO quando a sessao nao existe', async () => {

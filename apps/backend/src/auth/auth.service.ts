@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { DbContextService } from '../common/db-context.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppException } from '../common/app-exception';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { CadastroCompradorDto, CadastroFornecedorDto } from './dto/cadastro.dto';
 import type { LoginDto } from './dto/login.dto';
 import type { Principal } from '../common/principal';
@@ -25,6 +26,7 @@ export class AuthService {
     @Inject(DbContextService) private readonly dbContext: DbContextService,
     @Inject(JwtService) private readonly jwt: JwtService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
   ) {}
 
   async cadastrarComprador(dto: CadastroCompradorDto): Promise<{ id: string }> {
@@ -88,7 +90,17 @@ export class AuthService {
     }
 
     const familiaId = randomUUID();
-    return this.emitirTokens(usuario, familiaId);
+    const tokens = await this.emitirTokens(usuario, familiaId);
+    // E6 -- mesma transacao (tx, role app_auth, ja com EXECUTE em
+    // fn_registrar_auditoria desde a migration 20261209120000).
+    await this.auditoria.registrar(tx, {
+      entidade: 'Auth',
+      entidadeId: usuario.id,
+      acao: 'LOGIN',
+      atorId: usuario.id,
+      dadosDepois: { familiaId },
+    });
+    return tokens;
   }
 
   async refresh(refreshTokenPlain: string): Promise<TokensResponse> {
@@ -117,7 +129,7 @@ export class AuthService {
       // de seguranca que precisa sobreviver independente da requisicao
       // atual "falhar" -- por isso roda numa transacao PROPRIA, que
       // comita sozinha antes do throw abaixo.
-      await this.revogarFamiliaIndependente(sessao.familiaId);
+      await this.revogarFamiliaIndependente(sessao.familiaId, sessao.usuarioId);
       throw new AppException(
         'REFRESH_TOKEN_INVALIDO',
         'reuso de refresh token detectado -- familia revogada',
@@ -139,7 +151,15 @@ export class AuthService {
       data: { usedAt: new Date() },
     });
 
-    return this.emitirTokens(usuario, sessao.familiaId);
+    const tokens = await this.emitirTokens(usuario, sessao.familiaId);
+    await this.auditoria.registrar(tx, {
+      entidade: 'Auth',
+      entidadeId: usuario.id,
+      acao: 'REFRESH',
+      atorId: usuario.id,
+      dadosDepois: { familiaId: sessao.familiaId },
+    });
+    return tokens;
   }
 
   async logout(refreshTokenPlain: string): Promise<void> {
@@ -158,6 +178,14 @@ export class AuthService {
     await tx.sessaoRefreshToken.update({
       where: { id: sessao.id },
       data: { revokedAt: new Date() },
+    });
+
+    await this.auditoria.registrar(tx, {
+      entidade: 'Auth',
+      entidadeId: sessao.usuarioId,
+      acao: 'LOGOUT',
+      atorId: sessao.usuarioId,
+      dadosDepois: { familiaId: sessao.familiaId },
     });
   }
 
@@ -207,12 +235,23 @@ export class AuthService {
 
   /** Transacao PROPRIA (nao a do request) -- ver nota em refresh(). Commita
    * de forma independente da transacao da requisicao que a chamou. */
-  private async revogarFamiliaIndependente(familiaId: string): Promise<void> {
+  private async revogarFamiliaIndependente(familiaId: string, atorId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_auth');
       await tx.sessaoRefreshToken.updateMany({
         where: { familiaId, revokedAt: null },
         data: { revokedAt: new Date() },
+      });
+      // E6 -- "refresh reusado/revogado" (escopo de auditoria, D-9). Na
+      // MESMA transacao independente -- se este registro falhasse, a
+      // revogacao de seguranca (acima) tambem nao devia ficar de pe
+      // silenciosamente.
+      await this.auditoria.registrar(tx, {
+        entidade: 'Auth',
+        entidadeId: atorId,
+        acao: 'REFRESH_REUSO_DETECTADO',
+        atorId,
+        dadosDepois: { familiaId },
       });
     });
   }

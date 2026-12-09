@@ -4,6 +4,7 @@ import { DbContextService } from '../common/db-context.service';
 import { AppException } from '../common/app-exception';
 import { paginar, skipTake, type Paginado, type PaginacaoQuery } from '../common/pagination';
 import type { AderirLoteDto } from './dto/pedido-lote.dto';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 
 type LinhaBreakdown = {
   comprador_id: string | null;
@@ -27,7 +28,10 @@ type LinhaPagamento = {
  * aqui sempre roda como app_comprador. */
 @Injectable()
 export class AdesaoService {
-  constructor(@Inject(DbContextService) private readonly dbContext: DbContextService) {}
+  constructor(
+    @Inject(DbContextService) private readonly dbContext: DbContextService,
+    @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
+  ) {}
 
   /** O WHERE do UPDATE/CREATE nao restringe por identidade -- quem faz
    * isso e a RLS (lote_select_authenticated pro SELECT abaixo,
@@ -36,7 +40,7 @@ export class AdesaoService {
    * fn_pedidolote_requer_lote_aberto (migration 20261126150000) e a
    * defesa estrutural pra corrida (lote mudou de estado entre o SELECT e
    * o INSERT), mapeada pro mesmo codigo em mapErro. */
-  async aderir(compradorId: string, loteId: string, dto: AderirLoteDto) {
+  async aderir(compradorId: string, loteId: string, dto: AderirLoteDto, atorId: string) {
     const tx = this.dbContext.getTx();
     const lote = await tx.lote.findUnique({ where: { id: loteId } });
     if (!lote) {
@@ -50,7 +54,20 @@ export class AdesaoService {
       );
     }
     try {
-      return await tx.pedidoLote.create({ data: { loteId, compradorId, quantidade: dto.quantidade } });
+      const pedido = await tx.pedidoLote.create({ data: { loteId, compradorId, quantidade: dto.quantidade } });
+      // E6 -- mesma ressalva de LotesService.confirmar: app_comprador nao
+      // tem (e nao deveria ter) EXECUTE em fn_registrar_auditoria -- troca
+      // de role SO pra esta chamada, dentro da MESMA transacao, depois do
+      // INSERT ja ter rodado sob a RLS normal de app_comprador.
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      await this.auditoria.registrar(tx, {
+        entidade: 'PedidoLote',
+        entidadeId: pedido.id,
+        acao: 'CRIAR',
+        atorId,
+        dadosDepois: { loteId, compradorId, quantidade: pedido.quantidade },
+      });
+      return pedido;
     } catch (err) {
       throw this.mapErro(err);
     }
