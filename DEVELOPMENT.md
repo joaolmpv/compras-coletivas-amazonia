@@ -23,10 +23,11 @@
 | F3 — Frontend: reputação (+ fechamento de lote simulado, pré-requisito) | `feature/be-f3-fechamento-lote` + `feature/fe-f3-reputacao` | 219 unit + 100 e2e, test:rls 88/88 |
 | OE4 — Reputação (sentimento local + 4 métricas + índice composto) | `feature/be-oe4-reputacao` | Pearson r=0,9428, test:rls 94/94 |
 | D1 — Deploy no Supabase (+ 3 achados reais de permissão corrigidos) | `feature/d1-deploy` | test:rls 94/94 contra o Supabase |
+| E6 — Auditoria (hash encadeado via SECURITY DEFINER, + 3 bugs reais corrigidos) | `feature/be-e6-auditoria` | test:rls 100/100 (local + Supabase) |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos) e o backend está deployado num projeto Supabase real. Próxima etapa (E6, E7, ou polimento visual) aguarda decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
+Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos), o backend está deployado num projeto Supabase real e auditado (E6). Próxima etapa (E7, ou polimento visual) aguarda decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -108,7 +109,15 @@ Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avalia
 - `test:rls`: 94/94 contra o Supabase (mesmo número do local); smoke test real (cadastro + login + catálogo) rodado e limpo depois
 - Código não usa as chaves `SUPABASE_PUBLISHABLE_KEY`/`SUPABASE_SECRET_KEY` — só `DATABASE_URL`/`DIRECT_URL` via Prisma
 
-**F1, E5, OE1 v4, F2, F3, OE4 e D1 encerrados — os 4 OEs do TCC com critério avaliado, backend deployado num Supabase real.** Próxima etapa: E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual — aguardando decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
+### E6 — O que já foi feito (branch `feature/be-e6-auditoria`, 09/12/2026)
+- Resolve a pergunta em aberto desde a E1 (`design-backend.md`): hash encadeado calculado dentro de `fn_registrar_auditoria` (`SECURITY DEFINER`, dono `app_definer`) — opção B das 3 propostas, aprovada pelo usuário. `app_service`/`app_auth` só ganham `EXECUTE`, nunca `SELECT`/`INSERT` direto em `LogAuditoria`; `app_admin` ganha `SELECT` direto (D-E)
+- **3 bugs reais corrigidos em sequência, cada um pego por um teste real antes de qualquer dado de produção existir**: `timestamptz::text` com offset não bate com a coluna `createdAt` (`timestamp(3)`, sem timezone); precisão de microssegundos na variável vs. `timestamp(3)` da coluna; `now()` (congelado no início da transação) dando ordem errada sob concorrência real (só apareceu rodando os e2e de verdade, workers Jest em paralelo) — trocado por `clock_timestamp()` lido depois do advisory lock. Detalhamento causal completo em `docs/e6-auditoria.md`
+- `AuditoriaService.registrar(tx, ...)` chamado explicitamente em cada ponto de mutação (não via interceptor genérico do design original): `LotesService` (todas as 6 transições de `Lote`), `AdesaoService.aderir`, `CasamentoService` (criação de `Lote` `CANDIDATO`), `AuthService` (login/refresh/refresh reusado/logout) — sempre na MESMA transação da mutação de negócio
+- `GET /admin/auditoria/verificar` (`app_admin`) recalcula a cadeia inteira e compara
+- Verificado contra tráfego HTTP real e concorrente (e2e rodando de verdade): `verificarCadeia` devolveu `integra: true` nas 155 linhas geradas
+- `test:rls`: 94 → 100 casos (24a–24f), local e Supabase
+
+**F1, E5, OE1 v4, F2, F3, OE4, D1 e E6 encerrados — os 4 OEs do TCC com critério avaliado, backend deployado num Supabase real e auditado.** Próxima etapa: E7 (SSE/rate limiting), ou polimento visual — aguardando decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
 
 ---
 
@@ -226,9 +235,10 @@ Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avalia
 3. ✅ Migrations aplicadas (+ 2 migrations novas de correção pós-deploy)
 4. ✅ Smoke test: auth + catálogo no ambiente real
 
-#### E6 — Auditoria (branch: `feature/be-e6-auditoria`)
-1. Hash encadeado em `LogAuditoria` (calculado por `app_service` no INSERT)
-2. Endpoint de verificação de integridade (admin)
+#### E6 — Auditoria (branch: `feature/be-e6-auditoria`) ✅ concluído (09/12/2026)
+1. ✅ Hash encadeado em `LogAuditoria`, calculado em `fn_registrar_auditoria` (`SECURITY DEFINER`), não em `app_service` diretamente
+2. ✅ Endpoint de verificação de integridade (admin): `GET /admin/auditoria/verificar`
+3. ✅ 3 bugs reais de timezone/precisão/concorrência corrigidos e verificados sob carga concorrente real — ver `docs/e6-auditoria.md`
 
 #### E7 — SSE + Rate limiting (branch: `feature/be-e7-sse`)
 1. SSE para notificação de mudança de status do lote
@@ -300,4 +310,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py
 
 ---
 
-*Última atualização: 09/12/2026 — D1 (deploy no Supabase) concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
+*Última atualização: 09/12/2026 — E6 (auditoria) concluído: hash encadeado via `fn_registrar_auditoria` (SECURITY DEFINER), 3 bugs reais de timezone/precisão/concorrência corrigidos e verificados com e2e real sob carga concorrente (ver docs/e6-auditoria.md). D1 (deploy no Supabase) também concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
