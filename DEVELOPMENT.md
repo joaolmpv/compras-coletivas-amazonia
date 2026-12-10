@@ -20,10 +20,11 @@
 | OE1 v1–v3 — AG (NSGA-II, 30 instâncias pareadas) | `feature/oe1-v3` | experimento executado |
 | OE1 v4/v4.1 — limiar adaptativo (D-A) + análise estatística | `feature/oe1-v4` | resultado honesto negativo, critério não atingido |
 | F2 — Frontend: lotes e adesão (+ 2 endpoints novos de backend) | `feature/be-f2-lotes-descoberta` + `feature/fe-f2-lotes` | build + lint limpos |
+| F3 — Frontend: reputação (+ fechamento de lote simulado, pré-requisito) | `feature/be-f3-fechamento-lote` + `feature/fe-f3-reputacao` | 219 unit + 100 e2e, test:rls 88/88 |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — próxima (F3, OE4, ou polimento visual do F1/F2) aguarda decisão do usuário.
+Nenhuma etapa em andamento agora — próxima (OE4, ou polimento visual do F1/F2/F3) aguarda decisão do usuário.
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -79,7 +80,17 @@ Nenhuma etapa em andamento agora — próxima (F3, OE4, ou polimento visual do F
 - Bug real corrigido no componente `Paginacao` do F1: construía o link só concatenando `?page=N` na `basePath`, quebrando quando a página já tinha outro filtro (`?status=ABERTO`) — ganhou uma prop `query` opcional
 - 65 unit + 41 e2e passando no módulo `lotes` (backend); `tsc --noEmit` + `lint` + `next build` limpos (frontend); testado fim-a-fim manualmente via curl (fornecedor → disponibilidade → comprador → intenção → job de casamento → confirmação → adesão → breakdown/pagamento), dados de teste removidos do banco de dev ao final
 
-**F1, E5, OE1 v4 e F2 encerrados.** Próxima etapa: F3 (frontend: reputação) ou OE4, ou polimento visual do F1/F2 — aguardando decisão do usuário.
+### F3 — O que já foi feito (branches `feature/be-f3-fechamento-lote` + `feature/fe-f3-reputacao`, 05/12/2026)
+- **Bloqueio real encontrado antes de começar o frontend**: `fn_avaliacao_requer_entregue` só permite `Avaliacao` com `Lote` `ENTREGUE` ou `CANCELADO`/`FORNECEDOR_NAO_DESPACHOU`, mas nenhuma rota levava um lote a esses estados (E5 só formava `CANDIDATO`). Resolvido com uma máquina de estados simulada (sem logística real), **aprovada explicitamente em 3 rodadas de pergunta/resposta antes de implementar**: `ABERTO→FECHADO→DESPACHADO→ENTREGUE` + `FECHADO→CANCELADO` (`FORNECEDOR_NAO_DESPACHOU`)
+- No fechamento: calcula `totalCost` (`hub.fixedDispatchCost + hub.variableCostPerM3 × volume`) e `costShare` por `PedidoLote`, cria `Pagamento` (`RETIDO`) — decisão de 26/11 ("`Pagamento` nasce na adesão") ajustada para "nasce no fechamento" (valor só é conhecido aí, mais compradores podem aderir até lá)
+- Na entrega: libera os `Pagamento` (`LIBERADO`) e cria o `Repasse`. Tudo roda como `app_service` numa transação própria (mesmo padrão do job de casamento), não `app_fornecedor`
+- Módulo novo `src/avaliacoes/`: `POST /avaliacoes` (comprador) + `GET /avaliacoes?fornecedorId=` (público, com média simples via aggregate — **não é** o índice composto da OE4)
+- **Achado real pelo e2e**: `Pagamento`/`Repasse` tinham `FORCE RLS` com só políticas de `SELECT` desde 26/11 (migration `20261126160000`) — o `GRANT INSERT`/`UPDATE` do `app_service` (desde 29/10) nunca tinha sido exercitado de verdade (o passo 4.6 só fazia leitura). Corrigido em migration separada (`20261204140000`, 4 políticas novas)
+- Mudança de comportamento deliberada: `Avaliacao` passou a ser pública pra leitura (antes só o próprio comprador, via `avaliacao_own`) — quebrou as asserções dos casos 1/2 do `test:rls` (desde a E1: `cnt_avaliacao=1`/`NOT ve_avaliacao_b`/`cnt_avaliacao=0` sem identidade), atualizadas com o motivo documentado no próprio arquivo
+- Frontend: `/pedidos/[id]/avaliar` (form com estrelas via radio+label, sem JS) + link condicional em `/pedidos`; `/fornecedores/[id]` (perfil público, sem login — nome, reputationScore da OE4 sempre "ainda não calculado", histórico paginado de avaliações); link de descoberta no `ProdutoCard` do catálogo (F1)
+- `test:rls`: 81 → 88 casos (22a–22g); 219 unit + 100 e2e passando; `migrate diff --exit-code = 0`; testado fim-a-fim via curl (fornecedor → disponibilidade → comprador → intenção → casamento → confirmar → aderir → fechar → despachar → entregar → avaliar), dados de teste removidos do banco de dev ao final
+
+**F1, E5, OE1 v4, F2 e F3 encerrados.** Próxima etapa: OE4, ou polimento visual do F1/F2/F3 — aguardando decisão do usuário.
 
 ---
 
@@ -178,11 +189,11 @@ Nenhuma etapa em andamento agora — próxima (F3, OE4, ou polimento visual do F
 4. ✅ UI de adesão ao lote
 5. ✅ 2 endpoints de backend novos (sem migration) pra resolver lacuna de descoberta do comprador — ver seção "F2 — O que já foi feito" acima
 
-#### F3 — Frontend: reputação (branch: `feature/fe-f3-reputacao`)
-1. Formulário de avaliação pós-entrega (estrelas + texto)
-2. Perfil de fornecedor com índice de reputação composto
-3. Histórico de avaliações públicas
-4. **PARAR e aguardar aprovação**
+#### F3 — Frontend: reputação (branches `feature/be-f3-fechamento-lote` + `feature/fe-f3-reputacao`) ✅ concluído (05/12/2026)
+1. ✅ Formulário de avaliação pós-entrega (estrelas + texto)
+2. ✅ Perfil de fornecedor com índice de reputação composto (índice em si ainda não calculado, OE4; perfil já mostra o que existe)
+3. ✅ Histórico de avaliações públicas
+4. ✅ Pré-requisito de backend (máquina de estados de fechamento de lote) — ver seção "F3 — O que já foi feito" acima
 
 #### OE4 — Reputação (branch: `feature/be-oe4-reputacao`)
 1. Integração Google Cloud NL API (análise de sentimento)
@@ -273,4 +284,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py
 
 ---
 
-*Última atualização: 02/12/2026 — F2 (frontend: lotes e adesão) concluído, incluindo 2 endpoints novos de backend sem migration. Próxima etapa: F3 (frontend: reputação) ou OE4, ou polimento visual do F1/F2, aguardando decisão do usuário*
+*Última atualização: 05/12/2026 — F3 (frontend: reputação) concluído, incluindo a máquina de estados de fechamento de lote (pré-requisito) e correção de um bug real de RLS em Pagamento/Repasse. Próxima etapa: OE4, ou polimento visual do F1/F2/F3, aguardando decisão do usuário*

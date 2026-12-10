@@ -1,4 +1,4 @@
-// Mensagens amigaveis compartilhadas por todas as Server Actions (F1 + F2)
+// Mensagens amigaveis compartilhadas por todas as Server Actions (F1-F3)
 // -- um unico lugar pra mapear ErrorCode do backend (ver
 // apps/backend/src/common/app-exception.ts) pra texto em pt-BR.
 const MENSAGENS_ERRO: Record<string, string> = {
@@ -11,6 +11,8 @@ const MENSAGENS_ERRO: Record<string, string> = {
   COMPRADOR_JA_ADERIU: "Você já aderiu a este lote.",
   TRANSICAO_INVALIDA: "Esta ação não é mais válida para o estado atual do lote.",
   DISPONIBILIDADE_JA_EXISTE: "Já existe uma disponibilidade vigente para este produto neste hub.",
+  AVALIACAO_NAO_PERMITIDA: "Avaliação só é permitida após o lote ser entregue, ou cancelado por falta de despacho.",
+  AVALIACAO_JA_EXISTE: "Este pedido já foi avaliado.",
 };
 
 export function mensagemAmigavel(code: string): string {

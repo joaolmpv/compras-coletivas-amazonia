@@ -95,9 +95,12 @@ export interface PedidoLote {
 
 /** Forma devolvida por GET /pedidos (ver AdesaoService.meusPedidos). */
 export interface PedidoLoteComLote extends PedidoLote {
+  // F3: so o id (nunca o conteudo) -- so pra decidir se mostra "avaliar".
+  avaliacao: { id: string } | null;
   lote: {
     status: StatusLote;
     totalCost: number | null;
+    motivoCancelamento: MotivoCancelamento | null;
     produto: Pick<Produto, "name" | "unidadeComercial">;
     hub: Pick<HubLogistico, "name" | "city">;
   };
@@ -144,4 +147,24 @@ export interface DisponibilidadeFornecedor {
   vigenciaInicio: string;
   vigenciaFim: string | null;
   createdAt: string;
+}
+
+export interface Fornecedor {
+  id: string;
+  name: string;
+  // reputationScore: indice composto da OE4 (sentimento + metricas
+  // operacionais) -- ainda nao calculado, por isso sempre null por agora.
+  // NAO e a media simples de rating (ver AvaliacaoPublica/mediaRating).
+  reputationScore: number | null;
+  createdAt: string;
+}
+
+export interface AvaliacaoPublica {
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+}
+
+export interface ListaAvaliacoesPublica extends Paginado<AvaliacaoPublica> {
+  mediaRating: number | null;
 }

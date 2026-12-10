@@ -13,6 +13,16 @@ const STATUS_LOTE_LABEL: Record<string, string> = {
   CANCELADO: "Cancelado",
 };
 
+// F3: avaliacao so e permitida com lote ENTREGUE, ou CANCELADO
+// especificamente por FORNECEDOR_NAO_DESPACHOU (fn_avaliacao_requer_entregue,
+// backend) -- mesma regra espelhada aqui so pra decidir se mostra o link,
+// a validacao de verdade continua sendo o trigger.
+function podeAvaliar(pedido: PedidoLoteComLote): boolean {
+  if (pedido.avaliacao) return false;
+  if (pedido.lote.status === 'ENTREGUE') return true;
+  return pedido.lote.status === 'CANCELADO' && pedido.lote.motivoCancelamento === 'FORNECEDOR_NAO_DESPACHOU';
+}
+
 export function PedidoCard({ pedido }: { pedido: PedidoLoteComLote }) {
   return (
     <Card>
@@ -33,6 +43,12 @@ export function PedidoCard({ pedido }: { pedido: PedidoLoteComLote }) {
         <Link href={`/lotes/${pedido.loteId}`} className="text-xs text-muted-foreground hover:text-foreground">
           Ver rateio completo
         </Link>
+        {podeAvaliar(pedido) && (
+          <Link href={`/pedidos/${pedido.id}/avaliar`} className="block text-xs font-medium text-primary hover:underline">
+            Avaliar
+          </Link>
+        )}
+        {pedido.avaliacao && <p className="text-xs text-muted-foreground">Você já avaliou este pedido.</p>}
       </CardContent>
     </Card>
   );
