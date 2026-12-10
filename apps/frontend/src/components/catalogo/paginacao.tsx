@@ -34,25 +34,35 @@ export function Paginacao({
   pageSize,
   total,
   basePath = "/",
+  query = {},
 }: {
   page: number;
   pageSize: number;
   total: number;
   basePath?: string;
+  /** Outros filtros a preservar entre paginas (ex: ?status=ABERTO) -- ver
+   * app/fornecedor/lotes/page.tsx (F2). Nunca inclui "page" aqui. */
+  query?: Record<string, string>;
 }) {
   const totalPaginas = Math.max(1, Math.ceil(total / pageSize));
   const temAnterior = page > 1;
   const temProxima = page < totalPaginas;
 
+  function hrefPara(novaPagina: number): string {
+    const params = new URLSearchParams(query);
+    params.set("page", String(novaPagina));
+    return `${basePath}?${params.toString()}`;
+  }
+
   return (
     <div className="flex items-center justify-center gap-3">
-      <BotaoPagina href={`${basePath}?page=${page - 1}`} disabled={!temAnterior}>
+      <BotaoPagina href={hrefPara(page - 1)} disabled={!temAnterior}>
         Anterior
       </BotaoPagina>
       <span className="text-sm text-muted-foreground">
         Página {page} de {totalPaginas}
       </span>
-      <BotaoPagina href={`${basePath}?page=${page + 1}`} disabled={!temProxima}>
+      <BotaoPagina href={hrefPara(page + 1)} disabled={!temProxima}>
         Próxima
       </BotaoPagina>
     </div>

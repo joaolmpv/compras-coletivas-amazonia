@@ -3,19 +3,10 @@
 import { redirect } from "next/navigation";
 import { ApiError, fetchApi } from "../api";
 import type { TokensResponse } from "../types";
+import { mensagemAmigavel } from "../erros";
 import { clearSessionCookies, getRefreshToken, setSessionCookies } from "./session";
 
 export type AuthFormState = { error: string } | undefined;
-
-const MENSAGENS_ERRO: Record<string, string> = {
-  CREDENCIAIS_INVALIDAS: "E-mail ou senha incorretos.",
-  EMAIL_JA_CADASTRADO: "Já existe uma conta com este e-mail ou documento.",
-  VALIDACAO: "Verifique os dados informados.",
-};
-
-function mensagemAmigavel(code: string): string {
-  return MENSAGENS_ERRO[code] ?? "Ocorreu um erro. Tente novamente.";
-}
 
 export async function login(_state: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = formData.get("email");

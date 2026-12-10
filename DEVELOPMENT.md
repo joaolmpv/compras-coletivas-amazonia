@@ -19,10 +19,11 @@
 | F1 — Frontend: autenticação e catálogo | `feature/fe-f1-auth-catalogo` | build + lint limpos |
 | OE1 v1–v3 — AG (NSGA-II, 30 instâncias pareadas) | `feature/oe1-v3` | experimento executado |
 | OE1 v4/v4.1 — limiar adaptativo (D-A) + análise estatística | `feature/oe1-v4` | resultado honesto negativo, critério não atingido |
+| F2 — Frontend: lotes e adesão (+ 2 endpoints novos de backend) | `feature/be-f2-lotes-descoberta` + `feature/fe-f2-lotes` | build + lint limpos |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — próxima (F2, ou polimento visual do F1) aguarda decisão do usuário.
+Nenhuma etapa em andamento agora — próxima (F3, OE4, ou polimento visual do F1/F2) aguarda decisão do usuário.
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -69,7 +70,16 @@ Nenhuma etapa em andamento agora — próxima (F2, ou polimento visual do F1) ag
 - ✅ Critério ≥15% vs. `greedy_volume`: **não atingido** com nenhuma variante — resultado honesto, nada ajustado (regra #9)
 - Resultados completos em `services/optimizer/PARAMETROS.md` (seções v4/v4.1) e `docs/oe1-analise-v4_1.md`
 
-**F1, E5 e OE1 v4 encerrados.** Próxima etapa: F2 (frontend: lotes e adesão) ou polimento visual do F1 — aguardando decisão do usuário.
+### F2 — O que já foi feito (branches `feature/be-f2-lotes-descoberta` + `feature/fe-f2-lotes`, 02/12/2026)
+- Lacuna encontrada antes de começar o frontend: comprador não tinha como descobrir lote `ABERTO` nem ver o próprio histórico de `PedidoLote` (só o fornecedor tinha listagem, via RLS). Resolvida com `GET /lotes-abertos` e `GET /pedidos` — **sem migration nova**: a política `lote_select_authenticated` e os GRANTs necessários já existiam desde a E1 (migration `20260925152119`), comentados exatamente pra este cenário ("precisa navegar o catálogo de lotes abertos para decidir se adere")
+- Paths escolhidos fora de `/lotes/...` (`lotes-abertos`, `pedidos`) de propósito: `LotesController` (fornecedor) já registra `GET /lotes/:id`, e Nest/Express casam rota por ordem de registro dos controllers, não por especificidade — um path sob `/lotes/` colidiria com esse `:id`
+- Dashboard comprador: `/intencoes`, `/lotes` (+ aderir), `/lotes/[id]` (breakdown + pagamento), `/pedidos`
+- Dashboard fornecedor: `/fornecedor/disponibilidades` (+ encerrar vigência), `/fornecedor/lotes` (+ confirmar/recusar), `/fornecedor/lotes/[id]` (+ repasse)
+- `exigirSessao()` novo em `lib/auth/session.ts` — protege as páginas por papel, redireciona pro `/login`
+- Bug real corrigido no componente `Paginacao` do F1: construía o link só concatenando `?page=N` na `basePath`, quebrando quando a página já tinha outro filtro (`?status=ABERTO`) — ganhou uma prop `query` opcional
+- 65 unit + 41 e2e passando no módulo `lotes` (backend); `tsc --noEmit` + `lint` + `next build` limpos (frontend); testado fim-a-fim manualmente via curl (fornecedor → disponibilidade → comprador → intenção → job de casamento → confirmação → adesão → breakdown/pagamento), dados de teste removidos do banco de dev ao final
+
+**F1, E5, OE1 v4 e F2 encerrados.** Próxima etapa: F3 (frontend: reputação) ou OE4, ou polimento visual do F1/F2 — aguardando decisão do usuário.
 
 ---
 
@@ -161,12 +171,12 @@ Nenhuma etapa em andamento agora — próxima (F2, ou polimento visual do F1) ag
 ### SEMANA 3: 5–9 dez
 **Meta: Frontend completo + OE4 + Deploy**
 
-#### F2 — Frontend: lotes e adesão (branch: `feature/fe-f2-lotes`)
-1. Dashboard comprador: intenções ativas, lotes disponíveis, histórico de pedidos
-2. Dashboard fornecedor: disponibilidades, lotes candidatos, repasses
-3. **Breakdown de rateio visível e reproduzível** (critério OE3)
-4. UI de adesão ao lote
-5. **PARAR e aguardar aprovação**
+#### F2 — Frontend: lotes e adesão (branches `feature/be-f2-lotes-descoberta` + `feature/fe-f2-lotes`) ✅ concluído (02/12/2026)
+1. ✅ Dashboard comprador: intenções ativas, lotes disponíveis, histórico de pedidos
+2. ✅ Dashboard fornecedor: disponibilidades, lotes candidatos, repasses
+3. ✅ **Breakdown de rateio visível e reproduzível** (critério OE3)
+4. ✅ UI de adesão ao lote
+5. ✅ 2 endpoints de backend novos (sem migration) pra resolver lacuna de descoberta do comprador — ver seção "F2 — O que já foi feito" acima
 
 #### F3 — Frontend: reputação (branch: `feature/fe-f3-reputacao`)
 1. Formulário de avaliação pós-entrega (estrelas + texto)
@@ -263,4 +273,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py
 
 ---
 
-*Última atualização: 01/12/2026 — F1 (frontend: autenticação e catálogo) concluído. Próxima etapa: OE1 v4 / F2 (frontend: lotes e adesão) ou polimento visual do F1, aguardando decisão do usuário*
+*Última atualização: 02/12/2026 — F2 (frontend: lotes e adesão) concluído, incluindo 2 endpoints novos de backend sem migration. Próxima etapa: F3 (frontend: reputação) ou OE4, ou polimento visual do F1/F2, aguardando decisão do usuário*

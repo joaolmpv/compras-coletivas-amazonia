@@ -1,7 +1,8 @@
 import "server-only";
 
 import { cookies } from "next/headers";
-import type { Principal, TokensResponse } from "../types";
+import { redirect } from "next/navigation";
+import type { Principal, PapelUsuario, TokensResponse } from "../types";
 
 const ACCESS_TOKEN_COOKIE = "accessToken";
 const REFRESH_TOKEN_COOKIE = "refreshToken";
@@ -75,4 +76,17 @@ export async function getSession(): Promise<Principal | null> {
   const token = await getAccessToken();
   if (!token) return null;
   return decodeAccessToken(token);
+}
+
+/** F2: paginas de dashboard (comprador/fornecedor) exigem sessao com um
+ * dos papeis informados -- sem isso, manda pro login. Usado no topo de
+ * cada Server Component de pagina protegida, nunca so pra decidir o que
+ * RENDERIZAR (a autorizacao de verdade continua sendo o JwtAuthGuard/
+ * RolesGuard do backend quando o accessToken e enviado como Bearer). */
+export async function exigirSessao(papeisPermitidos: readonly PapelUsuario[]): Promise<Principal> {
+  const session = await getSession();
+  if (!session || !papeisPermitidos.includes(session.role)) {
+    redirect("/login");
+  }
+  return session;
 }

@@ -36,3 +36,112 @@ export interface TokensResponse {
   accessToken: string;
   refreshToken: string;
 }
+
+export interface HubLogistico {
+  id: string;
+  name: string;
+  city: string;
+}
+
+export type StatusIntencaoCompra = "ATIVA" | "EXPIRADA" | "CASADA";
+
+export interface IntencaoCompra {
+  id: string;
+  compradorId: string;
+  produtoId: string;
+  hubId: string;
+  quantidade: number;
+  vigenciaFim: string;
+  status: StatusIntencaoCompra;
+  createdAt: string;
+}
+
+export type StatusLote = "CANDIDATO" | "ABERTO" | "FECHADO" | "DESPACHADO" | "ENTREGUE" | "CANCELADO";
+
+export type MotivoCancelamento =
+  | "FORNECEDOR_RECUSOU"
+  | "FORNECEDOR_NAO_DESPACHOU"
+  | "EXPIRACAO_SEM_CONFIRMACAO"
+  | "DEMANDA_INSUFICIENTE"
+  | "ADMIN_OVERRIDE";
+
+export interface Lote {
+  id: string;
+  produtoId: string;
+  fornecedorId: string;
+  hubId: string;
+  status: StatusLote;
+  totalQuantidade: number;
+  totalCost: number | null;
+  dispatchDate: string | null;
+  motivoCancelamento: MotivoCancelamento | null;
+  createdAt: string;
+}
+
+/** Forma devolvida por GET /lotes-abertos -- unica listagem de Lote que
+ * inclui produto/hub (ver AdesaoService.listarDisponiveis no backend). */
+export interface LoteDisponivel extends Lote {
+  produto: Pick<Produto, "name" | "unidadeComercial" | "precoPorUnidade">;
+  hub: Pick<HubLogistico, "name" | "city">;
+}
+
+export interface PedidoLote {
+  id: string;
+  loteId: string;
+  compradorId: string;
+  quantidade: number;
+  costShare: number | null;
+}
+
+/** Forma devolvida por GET /pedidos (ver AdesaoService.meusPedidos). */
+export interface PedidoLoteComLote extends PedidoLote {
+  lote: {
+    status: StatusLote;
+    totalCost: number | null;
+    produto: Pick<Produto, "name" | "unidadeComercial">;
+    hub: Pick<HubLogistico, "name" | "city">;
+  };
+}
+
+export interface BreakdownLote {
+  loteId: string;
+  status: StatusLote | null;
+  totalCost: number | null;
+  minhaLinha: { quantidade: number; volumeM3: number; costShare: number | null } | null;
+  outrosParticipantes: Array<{ quantidade: number; volumeM3: number; costShare: number | null }>;
+}
+
+export type StatusPagamento = "PENDENTE" | "RETIDO" | "LIBERADO" | "REEMBOLSADO" | "EXPIRADO";
+
+export interface Pagamento {
+  id: string;
+  status: StatusPagamento;
+  valor: number;
+  gatewayRef: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StatusRepasse = "AGUARDANDO" | "LIBERADO";
+
+export interface Repasse {
+  id: string;
+  loteId: string;
+  fornecedorId: string;
+  valorTotal: number;
+  status: StatusRepasse;
+  createdAt: string;
+}
+
+export interface DisponibilidadeFornecedor {
+  id: string;
+  produtoId: string;
+  fornecedorId: string;
+  hubId: string;
+  quantidadeMinima: number;
+  quantidadeMaxima: number;
+  prazoMaximoEsperaDias: number;
+  vigenciaInicio: string;
+  vigenciaFim: string | null;
+  createdAt: string;
+}
