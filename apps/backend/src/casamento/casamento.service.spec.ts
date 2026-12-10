@@ -43,12 +43,14 @@ function intencao(overrides: Record<string, unknown> = {}) {
 describe('CasamentoService', () => {
   let tx: ReturnType<typeof buildTxMock>;
   let prisma: { $transaction: jest.Mock };
+  let auditoria: { registrar: jest.Mock };
   let service: CasamentoService;
 
   beforeEach(() => {
     tx = buildTxMock();
     prisma = { $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(tx)) };
-    service = new CasamentoService(prisma as unknown as PrismaService);
+    auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+    service = new CasamentoService(prisma as unknown as PrismaService, auditoria as never);
     tx.lote.create.mockImplementation(({ data }: { data: { produtoId: string } }) =>
       Promise.resolve({ id: `lote-${data.produtoId}`, ...data }),
     );
@@ -79,6 +81,11 @@ describe('CasamentoService', () => {
       where: { id: { in: ['i1', 'i2'] } },
       data: { status: 'CASADA' },
     });
+    // E6 -- atorId null: job automatico, nunca uma identidade de usuario.
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ entidade: 'Lote', entidadeId: 'lote-p1', acao: 'CRIAR', atorId: null }),
+    );
   });
 
   it('match parcial: soma < quantidadeMinima -- nao cria lote', async () => {

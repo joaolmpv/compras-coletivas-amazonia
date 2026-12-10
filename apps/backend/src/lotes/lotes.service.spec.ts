@@ -42,6 +42,7 @@ function transicaoInvalida() {
 
 describe('LotesService', () => {
   let tx: ReturnType<typeof buildTxMock>;
+  let auditoria: { registrar: jest.Mock };
   let service: LotesService;
 
   beforeEach(() => {
@@ -54,7 +55,8 @@ describe('LotesService', () => {
     // prisma.$transaction) que fechar/despachar/entregar/marcarNaoDespachado
     // abrem (mesmo padrao de casamento.service.spec.ts).
     const prisma = { $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(tx)) };
-    service = new LotesService(dbContext, prisma as unknown as PrismaService);
+    auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+    service = new LotesService(dbContext, prisma as unknown as PrismaService, auditoria as never);
   });
 
   describe('listar', () => {
@@ -89,20 +91,27 @@ describe('LotesService', () => {
     it('atualiza o status pra ABERTO quando o lote esta CANDIDATO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
-      const resultado = await service.confirmar('l1');
+      const resultado = await service.confirmar('l1', 'usr-1');
       expect(resultado).toEqual({ id: 'l1', status: 'ABERTO' });
       expect(tx.lote.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { status: 'ABERTO' } });
+      // E6 -- troca pra app_service DEPOIS do update (RLS normal de
+      // app_fornecedor ja rodou), so pra poder chamar fn_registrar_auditoria.
+      expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SET LOCAL ROLE app_service');
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'CONFIRMAR', atorId: 'usr-1' }),
+      );
     });
 
     it('rejeita com TRANSICAO_INVALIDA (sem nem tentar o UPDATE) quando o lote ja nao esta CANDIDATO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
-      await expect(service.confirmar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.confirmar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
       expect(tx.lote.update).not.toHaveBeenCalled();
     });
 
     it('mapeia RLS escondendo a linha (ou id nao existe) para RECURSO_NAO_ENCONTRADO', async () => {
       tx.lote.findUnique.mockResolvedValue(null);
-      await expect(service.confirmar('l-de-outro-fornecedor')).rejects.toMatchObject({
+      await expect(service.confirmar('l-de-outro-fornecedor', 'usr-1')).rejects.toMatchObject({
         code: 'RECURSO_NAO_ENCONTRADO',
       });
       expect(tx.lote.update).not.toHaveBeenCalled();
@@ -111,7 +120,7 @@ describe('LotesService', () => {
     it('mapeia P2025 do UPDATE (corrida: lote mudou de estado entre o check e o update) para RECURSO_NAO_ENCONTRADO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockRejectedValue(p2025());
-      await expect(service.confirmar('l1')).rejects.toMatchObject({
+      await expect(service.confirmar('l1', 'usr-1')).rejects.toMatchObject({
         code: 'RECURSO_NAO_ENCONTRADO',
       });
     });
@@ -119,13 +128,13 @@ describe('LotesService', () => {
     it('mapeia rejeicao do trigger de transicao para TRANSICAO_INVALIDA', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockRejectedValue(transicaoInvalida());
-      await expect(service.confirmar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.confirmar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
     });
 
     it('propaga erros que nao sao P2025/transicao invalida', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockRejectedValue(new Error('boom'));
-      await expect(service.confirmar('l1')).rejects.toThrow('boom');
+      await expect(service.confirmar('l1', 'usr-1')).rejects.toThrow('boom');
     });
   });
 
@@ -133,23 +142,27 @@ describe('LotesService', () => {
     it('atualiza status/motivoCancelamento quando o lote esta CANDIDATO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' });
-      const resultado = await service.recusar('l1');
+      const resultado = await service.recusar('l1', 'usr-1');
       expect(resultado).toEqual({ id: 'l1', status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' });
       expect(tx.lote.update).toHaveBeenCalledWith({
         where: { id: 'l1' },
         data: { status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' },
       });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'RECUSAR', atorId: 'usr-1' }),
+      );
     });
 
     it('rejeita com TRANSICAO_INVALIDA quando o lote ja nao esta CANDIDATO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANCELADO' });
-      await expect(service.recusar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.recusar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
       expect(tx.lote.update).not.toHaveBeenCalled();
     });
 
     it('mapeia RLS escondendo a linha para RECURSO_NAO_ENCONTRADO', async () => {
       tx.lote.findUnique.mockResolvedValue(null);
-      await expect(service.recusar('l-de-outro-fornecedor')).rejects.toMatchObject({
+      await expect(service.recusar('l-de-outro-fornecedor', 'usr-1')).rejects.toMatchObject({
         code: 'RECURSO_NAO_ENCONTRADO',
       });
     });
@@ -157,7 +170,7 @@ describe('LotesService', () => {
     it('mapeia rejeicao do trigger de transicao para TRANSICAO_INVALIDA', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
       tx.lote.update.mockRejectedValue(transicaoInvalida());
-      await expect(service.recusar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.recusar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
     });
   });
 
@@ -181,7 +194,7 @@ describe('LotesService', () => {
       tx.lote.findUniqueOrThrow.mockResolvedValue(loteCompleto());
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'FECHADO', totalCost: 130 });
 
-      const resultado = await service.fechar('l1');
+      const resultado = await service.fechar('l1', 'usr-1');
 
       // volume total = (10+20)*0.1 = 3 m3; totalCost = 100 + 10*3 = 130
       expect(tx.lote.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { status: 'FECHADO', totalCost: 130 } });
@@ -195,6 +208,10 @@ describe('LotesService', () => {
       });
       expect(tx.pagamento.create).toHaveBeenCalledTimes(2);
       expect(resultado).toEqual({ id: 'l1', status: 'FECHADO', totalCost: 130 });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'FECHAR', atorId: 'usr-1' }),
+      );
     });
 
     it('lote sem nenhum PedidoLote: totalCost so com custo fixo, sem criar Pagamento', async () => {
@@ -202,7 +219,7 @@ describe('LotesService', () => {
       tx.lote.findUniqueOrThrow.mockResolvedValue(loteCompleto({ pedidosLote: [] }));
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'FECHADO', totalCost: 100 });
 
-      await service.fechar('l1');
+      await service.fechar('l1', 'usr-1');
 
       expect(tx.lote.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { status: 'FECHADO', totalCost: 100 } });
       expect(tx.pagamento.create).not.toHaveBeenCalled();
@@ -210,7 +227,7 @@ describe('LotesService', () => {
 
     it('rejeita com TRANSICAO_INVALIDA (sem abrir a transacao app_service) quando o lote nao esta ABERTO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
-      await expect(service.fechar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.fechar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
       expect(tx.lote.findUniqueOrThrow).not.toHaveBeenCalled();
     });
   });
@@ -220,17 +237,21 @@ describe('LotesService', () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'FECHADO' });
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'DESPACHADO' });
 
-      await service.despachar('l1');
+      await service.despachar('l1', 'usr-1');
 
       expect(tx.lote.update).toHaveBeenCalledWith({
         where: { id: 'l1' },
         data: { status: 'DESPACHADO', dispatchDate: expect.any(Date) },
       });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'DESPACHAR', atorId: 'usr-1' }),
+      );
     });
 
     it('rejeita com TRANSICAO_INVALIDA quando o lote nao esta FECHADO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
-      await expect(service.despachar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.despachar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
     });
   });
 
@@ -243,8 +264,9 @@ describe('LotesService', () => {
         { id: 'pg1', valor: 40 },
         { id: 'pg2', valor: 60 },
       ]);
+      tx.repasse.create.mockResolvedValue({ id: 'r1', valorTotal: 100 });
 
-      const resultado = await service.entregar('l1');
+      const resultado = await service.entregar('l1', 'usr-1');
 
       expect(tx.pagamento.updateMany).toHaveBeenCalledWith({
         where: { pedidoLoteId: { in: ['pl1', 'pl2'] }, status: 'RETIDO' },
@@ -253,12 +275,16 @@ describe('LotesService', () => {
       expect(tx.repasse.create).toHaveBeenCalledWith({
         data: { loteId: 'l1', fornecedorId: 'f1', valorTotal: 100, status: 'AGUARDANDO' },
       });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'ENTREGAR', atorId: 'usr-1' }),
+      );
       expect(resultado).toEqual({ id: 'l1', status: 'ENTREGUE', fornecedorId: 'f1' });
     });
 
     it('rejeita com TRANSICAO_INVALIDA quando o lote nao esta DESPACHADO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'FECHADO' });
-      await expect(service.entregar('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.entregar('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
     });
   });
 
@@ -268,7 +294,7 @@ describe('LotesService', () => {
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU' });
       tx.pedidoLote.findMany.mockResolvedValue([{ id: 'pl1' }]);
 
-      const resultado = await service.marcarNaoDespachado('l1');
+      const resultado = await service.marcarNaoDespachado('l1', 'usr-1');
 
       expect(tx.lote.update).toHaveBeenCalledWith({
         where: { id: 'l1' },
@@ -279,11 +305,20 @@ describe('LotesService', () => {
         data: { status: 'REEMBOLSADO' },
       });
       expect(resultado).toMatchObject({ status: 'CANCELADO' });
+      expect(auditoria.registrar).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          entidade: 'Lote',
+          entidadeId: 'l1',
+          acao: 'MARCAR_NAO_DESPACHADO',
+          atorId: 'usr-1',
+        }),
+      );
     });
 
     it('rejeita com TRANSICAO_INVALIDA quando o lote nao esta FECHADO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
-      await expect(service.marcarNaoDespachado('l1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
+      await expect(service.marcarNaoDespachado('l1', 'usr-1')).rejects.toMatchObject({ code: 'TRANSICAO_INVALIDA' });
     });
   });
 

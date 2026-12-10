@@ -16,9 +16,9 @@ describe('AdesaoController', () => {
     controller = new AdesaoController(adesao as unknown as AdesaoService);
   });
 
-  it('aderir delega ao service com o compradorId do principal', async () => {
+  it('aderir delega ao service com o compradorId e o atorId (sub) do principal', async () => {
     await controller.aderir('l1', principal, { quantidade: 10 });
-    expect(adesao.aderir).toHaveBeenCalledWith('c1', 'l1', { quantidade: 10 });
+    expect(adesao.aderir).toHaveBeenCalledWith('c1', 'l1', { quantidade: 10 }, 'u1');
   });
 
   it('breakdown delega ao service com o compradorId do principal', async () => {

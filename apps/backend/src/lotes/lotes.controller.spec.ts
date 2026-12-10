@@ -1,5 +1,8 @@
 import { LotesController } from './lotes.controller';
 import { LotesService } from './lotes.service';
+import type { Principal } from '../common/principal';
+
+const principal: Principal = { sub: 'usr-1', role: 'FORNECEDOR', perfilId: 'forn-1' };
 
 describe('LotesController', () => {
   let lotes: Partial<Record<keyof LotesService, jest.Mock>>;
@@ -30,34 +33,34 @@ describe('LotesController', () => {
     await expect(controller.buscarPorId('l1')).resolves.toEqual({ id: 'l1' });
   });
 
-  it('confirmar delega ao service', async () => {
-    await controller.confirmar('l1');
-    expect(lotes.confirmar).toHaveBeenCalledWith('l1');
+  it('confirmar delega ao service com o ator (atorId -- E6)', async () => {
+    await controller.confirmar('l1', principal);
+    expect(lotes.confirmar).toHaveBeenCalledWith('l1', 'usr-1');
   });
 
-  it('recusar delega ao service', async () => {
-    await controller.recusar('l1');
-    expect(lotes.recusar).toHaveBeenCalledWith('l1');
+  it('recusar delega ao service com o ator (atorId -- E6)', async () => {
+    await controller.recusar('l1', principal);
+    expect(lotes.recusar).toHaveBeenCalledWith('l1', 'usr-1');
   });
 
-  it('fechar delega ao service', async () => {
-    await controller.fechar('l1');
-    expect(lotes.fechar).toHaveBeenCalledWith('l1');
+  it('fechar delega ao service com o ator (atorId -- E6)', async () => {
+    await controller.fechar('l1', principal);
+    expect(lotes.fechar).toHaveBeenCalledWith('l1', 'usr-1');
   });
 
-  it('despachar delega ao service', async () => {
-    await controller.despachar('l1');
-    expect(lotes.despachar).toHaveBeenCalledWith('l1');
+  it('despachar delega ao service com o ator (atorId -- E6)', async () => {
+    await controller.despachar('l1', principal);
+    expect(lotes.despachar).toHaveBeenCalledWith('l1', 'usr-1');
   });
 
-  it('entregar delega ao service', async () => {
-    await controller.entregar('l1');
-    expect(lotes.entregar).toHaveBeenCalledWith('l1');
+  it('entregar delega ao service com o ator (atorId -- E6)', async () => {
+    await controller.entregar('l1', principal);
+    expect(lotes.entregar).toHaveBeenCalledWith('l1', 'usr-1');
   });
 
-  it('marcarNaoDespachado delega ao service', async () => {
-    await controller.marcarNaoDespachado('l1');
-    expect(lotes.marcarNaoDespachado).toHaveBeenCalledWith('l1');
+  it('marcarNaoDespachado delega ao service com o ator (atorId -- E6)', async () => {
+    await controller.marcarNaoDespachado('l1', principal);
+    expect(lotes.marcarNaoDespachado).toHaveBeenCalledWith('l1', 'usr-1');
   });
 
   it('meuRepasse delega ao service', async () => {

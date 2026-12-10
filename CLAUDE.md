@@ -148,7 +148,15 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 
 **Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) ficou fora do escopo deste job — implementado depois, como pré-requisito do F3 (ver seção 10 e o bloco F3 abaixo).
 
-Próxima etapa: E6 (auditoria) ou E7 (SSE/rate limiting) — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Deploy (D1) concluído.
+Próxima etapa: E7 (SSE/rate limiting) ou polimento visual — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Deploy (D1) e auditoria (E6) concluídos.
+
+### ✅ E6 — Auditoria (branch: `feature/be-e6-auditoria`) — ver `docs/e6-auditoria.md` pro histórico completo
+- Resolve a pergunta em aberto desde a E1 (`design-backend.md` seção 12): hash encadeado calculado por `fn_registrar_auditoria` (`SECURITY DEFINER`, dono `app_definer`) — `app_service`/`app_auth` só ganham `EXECUTE`, nunca `SELECT`/`INSERT` direto em `LogAuditoria`; `app_admin` ganha `SELECT` direto (D-E)
+- `pg_advisory_xact_lock` serializa inserções concorrentes
+- **3 bugs reais corrigidos em sequência, cada um pego por um teste real antes de qualquer dado de produção existir**: (1) `timestamptz::text` com offset não bate com a coluna `createdAt` (`timestamp(3)`, sem timezone — mapeamento padrão do Prisma); (2) precisão de microssegundos na variável vs. `timestamp(3)` da coluna; (3) `now()` (congelado no início da transação, lido até antes do advisory lock) dava ordem errada sob concorrência real — trocado por `clock_timestamp()` lido depois do lock. O achado 3 só apareceu rodando os e2e de verdade (workers Jest em paralelo) — ver `docs/e6-auditoria.md` seção 2
+- `AuditoriaService.registrar(tx, ...)` chamado explicitamente (não via interceptor genérico — desvio deliberado do design original, ver `docs/e6-auditoria.md` seção 3) em: `LotesService` (confirmar/recusar/fechar/despachar/entregar/marcarNaoDespachado), `AdesaoService.aderir`, `CasamentoService` (criação de `Lote` `CANDIDATO`, `atorId: null`), `AuthService` (login/refresh/refresh reusado/logout) — fora do escopo: cadastro (dado cadastral, não financeiro)
+- `GET /admin/auditoria/verificar` (`app_admin`): recalcula a cadeia inteira e compara, devolve `{ totalLinhas, integra, primeiraQuebraId, detalhe }`
+- `test:rls`: 94 → 100 casos (24a–24f)
 
 ---
 
@@ -293,9 +301,10 @@ Próxima etapa: E6 (auditoria) ou E7 (SSE/rate limiting) — ver roadmap seção
 - `test:rls`: 94/94 casos + todos os de `rls-app-backend.sql` contra o Supabase, mesmos números do local; smoke test real (cadastro + login + catálogo) rodado e limpo depois
 - Código não usa as chaves `SUPABASE_PUBLISHABLE_KEY`/`SUPABASE_SECRET_KEY` (gravadas no `.env` a pedido, sem uso real — só `DATABASE_URL`/`DIRECT_URL` via Prisma)
 
-**E6 — Auditoria** (branch: `feature/be-e6-auditoria`)
-- Hash encadeado em `LogAuditoria` (calculado por `app_service` no INSERT)
-- Endpoint de verificação de integridade (admin)
+**E6 — Auditoria** ✅ concluído (branch: `feature/be-e6-auditoria`, 09/12/2026) — ver `docs/e6-auditoria.md` e o bloco na seção 5 acima
+- Hash encadeado em `LogAuditoria`, calculado dentro de `fn_registrar_auditoria` (`SECURITY DEFINER`), não em `app_service` diretamente (opção B escolhida das 3 propostas em `design-backend.md`)
+- Endpoint de verificação de integridade (admin): `GET /admin/auditoria/verificar`
+- 3 bugs reais de cálculo/ordenação do hash corrigidos (timezone, precisão, concorrência) — ver `docs/e6-auditoria.md` seção 2
 
 **E7 — SSE + Rate limiting** (branch: `feature/be-e7-sse`)
 - SSE para notificação de mudança de status do lote (comprador/fornecedor)
@@ -369,18 +378,22 @@ docs/
 - Casos 19a–19c: adesão/rateio (E4 passo 4.5)
 - Casos 20a–20f: `Pagamento`/`Repasse` (E4 passo 4.6)
 - Casos 21a–21h: job de casamento (E5) — grants `app_service`, trigger `fn_lote_sensivel_requer_documentacao`, `DocumentoSimulado`
-- Total atual: **81/81 passando** (`rls-isolation.sql`) + todos os casos de `rls-app-backend.sql`
+- Casos 22a–22g: escrow (fechar/despachar/entregar/marcarNaoDespachado, F3) — `app_service` grava `totalCost`/`costShare`/`dispatchDate`, trigger rejeita transição invalida, `avaliacao_select_publico`
+- Casos 23a–23f: reputação (OE4) — `app_service` grava `reputationScore`/`sentimentScore`; `app_fornecedor` restrito a `Fornecedor.name`
+- Casos 24a–24f: `fn_registrar_auditoria` (E6) — só `app_service`/`app_auth` tem `EXECUTE`; hash encadeia corretamente; `app_admin` lê `LogAuditoria` direto; `app_service` sem `SELECT` direto na tabela
+- Total atual: **100/100 passando** (`rls-isolation.sql`, local e Supabase) + todos os casos de `rls-app-backend.sql`
 - Próximos casos: conforme entidades novas das próximas etapas
 
 ### Cobertura mínima
 | Módulo | Mínimo |
 |--------|--------|
-| auth | 70% (atual: 86%) |
+| auth | 70% (atual: ~87%) |
 | common | 70% (atual: 88%) |
 | catálogo | 70% (atual: 92%) |
-| lotes (E4) | 70% (atual: 93,96%) |
-| casamento (E5) | 70% (atual: 92,07%) |
+| lotes (E4) | 70% (atual: ~94%) |
+| casamento (E5) | 70% (atual: ~91%) |
 | reputacao (OE4) | 70% |
+| auditoria (E6) | 70% (atual: 80%) |
 
 ---
 
@@ -388,7 +401,7 @@ docs/
 
 | Lacuna | Etapa |
 |--------|-------|
-| Hash encadeado em LogAuditoria (quem calcula?) | E6 |
+| ~~Hash encadeado em LogAuditoria (quem calcula?)~~ — **resolvido em 09/12/2026**: `fn_registrar_auditoria` (`SECURITY DEFINER`), opção B das 3 propostas em `design-backend.md` — ver `docs/e6-auditoria.md` | — |
 | `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
 | ~~`Lote.totalQuantidade` nunca mantido / capacidade do hub nunca checada~~ — **resolvido em 28/11/2026**: `CasamentoService` (E5) seta `totalQuantidade` na criação e respeita `HubLogistico.capacityM3` na seleção de candidatos (prioriza por reputação do fornecedor, depois menor desperdício) | — |
 | Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda. O job de casamento (E5) cria o `CANDIDATO`, mas não notifica ninguém | E7 (SSE) |
@@ -427,4 +440,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experime
 
 ---
 
-*Última atualização: 09/12/2026 — D1 (deploy no Supabase) concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
+*Última atualização: 09/12/2026 — E6 (auditoria) concluído: hash encadeado via `fn_registrar_auditoria` (SECURITY DEFINER), 3 bugs reais de timezone/precisão/concorrência corrigidos e verificados com e2e real sob carga concorrente (ver docs/e6-auditoria.md). D1 (deploy no Supabase) também concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E7 (SSE/rate limiting) ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
