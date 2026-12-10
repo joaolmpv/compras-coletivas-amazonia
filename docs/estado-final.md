@@ -1,0 +1,269 @@
+# Estado final do projeto — verificado (10/12/2026)
+
+> Relatório da fase de consolidação pré-defesa. Cada afirmação abaixo foi
+> checada contra o código, os testes ou o banco reais nesta sessão — não é
+> um resumo de memória do histórico do projeto. Onde algo não pôde ser
+> verificado diretamente (ex. conteúdo da monografia em si, que não está
+> neste repositório), isso é dito explicitamente em vez de assumido.
+
+## 0. O que já foi feito nesta fase (Passos 1–4)
+
+- **Varredura de segredos**: nenhum `.env` versionado; nenhum segredo real
+  (testado byte-a-byte contra o valor atual do `.env`) em nenhum commit de
+  nenhuma branch. Repositório é **público**.
+- **Merge**: 15 branches (toda a cadeia linear do projeto, `feat/e1-migrations`
+  até `feature/be-e6-auditoria`) mescladas em `main` com `--no-ff`, em ordem
+  cronológica, uma por vez, lint+tsc limpos depois de cada uma. A branch
+  `docs/design-backend` (rascunho de design abandonado, de 28/10, com
+  conflito real de conteúdo contra a versão que de fato evoluiu) foi
+  **descartada por decisão sua** — não mesclada, continua intocada e
+  isolada localmente/no remoto.
+- **Validação em `main`**: 266 unit + 100 `test:rls` (local) + 100 e2e
+  passando; `npx prisma migrate diff --exit-code` = 0; build do backend
+  (`nest build`) e do frontend (`next build`) limpos.
+- **Push**: `main` + as 15 branches enviadas ao `origin`; tag anotada
+  `tcc2-defesa` criada em `main` e enviada.
+- **Extra, feito durante a verificação do item 3 abaixo**: um teste de
+  concorrência real novo foi escrito, executado e **committado em `main`**
+  (commit `d49b105`) — ainda **não enviado ao `origin`**, aguardando sua
+  aprovação junto com o resto deste relatório (ver seção 3).
+
+## 1. E7 (SSE e rate limiting): feito ou não?
+
+**Não feito. 0%.** Busca no código (`grep` por `EventSource`,
+`text/event-stream`, `@Sse(`, `throttl`, `rate.?limit`, e no
+`package.json` por `@nestjs/throttler`) não encontrou nenhuma ocorrência.
+Nenhuma rota tem proteção de rate limit (nem por IP, nem por usuário); não
+existe nenhum endpoint SSE nem lógica de notificação de mudança de status
+de lote. Confirma o que `CLAUDE.md` já diz, sem surpresa.
+
+## 2. Polimento visual F1/F2/F3: o que está cru ou inconsistente?
+
+Verificado por leitura de código (12 páginas, todos os componentes de UI)
+— **não** por screenshot ao vivo nesta rodada (ver nota de método abaixo).
+
+**O que está bem resolvido**: stack consistente (Tailwind 4 + shadcn/ui +
+`@base-ui/react`), grid responsivo (`grid-cols-1 sm:grid-cols-2
+lg:grid-cols-3`) usado de forma uniforme nas páginas de listagem,
+formatação pt-BR de moeda (`Intl.NumberFormat`) e mensagens de erro
+mapeadas por `ErrorCode` (`lib/erros.ts`) em vez de strings cruas do
+backend.
+
+**O que está cru, verificado**:
+- **Nenhum `loading.tsx`/`error.tsx`/`not-found.tsx`** em `src/app/` —
+  toda página é um Server Component que `await`s dados antes de
+  renderizar; sem um desses arquivos, uma consulta lenta deixa a página
+  em branco (sem spinner) até terminar, e qualquer erro não tratado cai
+  na tela de erro genérica do Next, não numa tela do próprio produto.
+  Nenhum uso de `Suspense`/skeleton em lugar nenhum.
+- **Navbar sem destaque de rota ativa** (`components/layout/navbar.tsx`):
+  os links não usam `usePathname`/`aria-current` — visualmente é
+  impossível saber em qual página você está pelos links do menu.
+- **Papel ADMIN sem nenhuma tela**: `LINKS_POR_PAPEL.ADMIN` é um array
+  vazio, e não existe nenhuma rota `/admin/*` no frontend (`find src/app
+  -iname "*admin*"` vazio) — todo o acesso administrativo (disparo manual
+  do casamento, breakdown/pagamento/repasse sem anonimização, verificação
+  de integridade da auditoria) só existe via API, nunca via tela. Se
+  "ADMIN" é mencionado na defesa como um papel do sistema, não há nada
+  visual pra mostrar dele.
+- Sem toggle de tema (os componentes shadcn trazem variantes `dark:` de
+  fábrica, mas isso é boilerplate da lib — não há nenhum controle de tema
+  no produto; o que aparecer depende só do `prefers-color-scheme` do
+  navegador, nunca testado).
+
+**Nota de método**: esta verificação foi por leitura de código/estrutura,
+não por abrir o app num navegador e navegar pelas telas. Os itens acima
+são fatos verificáveis no código (arquivos ausentes, lógica ausente) — mas
+"cru" num sentido puramente visual (espaçamento, alinhamento, hierarquia
+tipográfica) exigiria rodar os dois servidores e olhar de verdade. Se
+quiser isso antes da defesa, posso fazer numa próxima rodada.
+
+## 3. Testes de concorrência do rateio e integridade transacional (E4)
+
+**Não existiam antes desta verificação.** Os testes de rateio/adesão até
+aqui (`lotes.e2e-spec.ts`, `adesao.service.spec.ts`) são sequenciais ou
+com Prisma mockado — nenhum disparava requisições HTTP de verdade EM
+PARALELO contra o Postgres real.
+
+Escrevi e executei dois casos novos (`apps/backend/test/concorrencia-rateio.e2e-spec.ts`,
+committado, resultado completo em **`docs/e4-concorrencia.md`**):
+
+- **Caso A** (defesa estrutural sob corrida real): 8 `POST /aderir`
+  simultâneos do mesmo comprador pro mesmo lote → exatamente 1 sucesso, 7
+  `409`, em 4 de 4 execuções. A constraint única se sustenta sob
+  concorrência real, não só no caminho sequencial já testado.
+- **Caso B** (`it.failing` — achado real, não corrigido nesta fase): 8
+  adesões de compradores diferentes disparadas no mesmo instante que o
+  fechamento do lote. Em 4 de 4 execuções, **2 a 3 dos 8 `PedidoLote`
+  ficam com `costShare = null` e sem `Pagamento`, permanentemente** —
+  `LotesService.fechar` lê `pedidosLote` uma única vez no início da
+  própria transação; sob `READ COMMITTED`, um `aderir()` concorrente pode
+  passar pelo trigger (ainda vê `status = ABERTO`, porque o commit do
+  `fechar` ainda não aconteceu) e criar um `PedidoLote` que esse snapshot
+  nunca vê. O comprador recebe `201` de verdade, mas nunca entra no
+  rateio nem no repasse. Ver causa raiz completa e os 4 números reais em
+  `docs/e4-concorrencia.md`.
+
+**Isto é uma divergência real entre "rateio proporcional auditável" (como
+a plataforma se propõe) e o comportamento sob concorrência.** Reportado,
+não corrigido — corrigir é mudança de produto, fora do escopo desta fase.
+
+## 4. Hospedagem: está online ou só local?
+
+**Verificado via `docker-compose.yml`, busca por configs de deploy
+(`render.yaml`/`railway.json`/`fly.toml`/`vercel.json`/`Procfile` — nenhum
+existe) e consulta direta ao Supabase.**
+
+- **Banco de dados**: no Supabase (projeto real, plano gratuito), desde o
+  D1. É a **única** peça hospedada.
+- **Backend (NestJS) e frontend (Next.js)**: só rodam localmente. Nenhuma
+  configuração de deploy para nenhum dos dois.
+- **RabbitMQ**: definido em `docker-compose.yml`, mas **nunca usado** pelo
+  código (`grep` por `amqp`/`rabbitmq`/`aio-pika`/`@nestjs/microservices`
+  em `src/` = zero ocorrências). É um contêiner órfão do plano original
+  (seção 7 de `design-backend.md`, "Contrato com o otimizador — FastAPI +
+  fila"), nunca implementado.
+- **Serviço Python (otimizador)**: **não existe como serviço** — não há
+  FastAPI, não há endpoint HTTP, não há fila. `services/optimizer/` é só
+  scripts executados manualmente (`python experimento_v4_1.py`) que geram
+  CSVs/PNGs já commitados como evidência do experimento. **O backend
+  NestJS nunca chama o otimizador em runtime** (confirmado: zero
+  referência a `child_process`/`spawn`/`python` em `src/`) — o job de
+  casamento real (`CasamentoService`) usa uma heurística própria em
+  TypeScript (ordenação por reputação + menor desperdício), **não** o
+  algoritmo genético do OE1. Isto é arquiteturalmente relevante pro item 6
+  abaixo.
+
+**Para colocar online sem custo** (recomendação, não verificado em
+produção):
+- **Frontend**: Vercel (plano Hobby gratuito) — é o host oficial do
+  Next.js, suporta Server Actions/SSR nativamente, exatamente o padrão já
+  usado (`AMBIENTE.md`/README já citam Vercel como alvo original).
+- **Backend**: precisa de um host que mantenha um processo Node de pé
+  (não serverless puro) com saída para a porta 6543 do pooler Supabase —
+  Render ou Fly.io têm tier gratuito, mas com ressalvas reais (Render free
+  "dorme" após inatividade — primeira requisição depois de dormir é
+  lenta; Fly.io tem limites de uso mensal). Railway, citado no
+  `AMBIENTE.md`/README como alvo original, **não tem mais plano
+  gratuito permanente** (hoje é só crédito de teste) — essa parte do
+  plano original está desatualizada.
+- RabbitMQ e o serviço Python **não precisam ser hospedados** — como
+  verificado acima, nada no caminho de requisição real da aplicação
+  depende deles.
+
+## 5. Dados de demonstração para a defesa
+
+**Não existem, verificado.** Não há nenhum script de seed fora de
+`services/optimizer` (OE1) e `src/reputacao/seed-reputacao.ts`/`oe4:seed`
+(OE4) — e ambos são explicitamente documentados como "nunca em produção"
+(`docs/deploy-supabase.md` seção 6). Não há `npm run seed:demo` nem
+equivalente.
+
+**O banco do Supabase está vazio — confirmado por consulta direta
+(somente leitura) nesta sessão**: `Comprador`, `Fornecedor`, `Produto`,
+`HubLogistico`, `IntencaoCompra`, `Lote`, `PedidoLote`, `Avaliacao`,
+`Usuario`, `LogAuditoria` — todas com `count(*) = 0`.
+
+Isso significa que, hoje, demonstrar o fluxo completo na defesa exige
+**ou** popular o Supabase manualmente e ao vivo (cadastro → produto →
+disponibilidade → intenção → casamento → confirmação → adesão →
+fechamento → entrega → avaliação — muitos passos pra fazer ao vivo com
+risco de erro), **ou** escrever um script de seed de demonstração
+dedicado antes da defesa (fora do escopo desta fase, que é só
+consolidação — fica como item de prioridade abaixo).
+
+## 6. Cruzamento das afirmações técnicas com a implementação real
+
+| Afirmação | Verificado | Observação |
+|---|---|---|
+| RLS multi-ator | ✅ Verdadeiro | 100 casos reais em `test:rls`, local e Supabase. |
+| Permissões por coluna | ✅ Verdadeiro | `PedidoLote.costShare`, `Avaliacao.sentimentScore`, `Fornecedor.reputationScore`/`name` — GRANT por coluna confirmado em migrations + testado. |
+| Rateio proporcional auditável | ⚠️ **Parcialmente verdadeiro** | A fórmula (`fn_breakdown_lote`) é proporcional e correta **para os `PedidoLote` que o fechamento viu**. Sob concorrência real (seção 3), `PedidoLote` aceitos (`201`) podem ficar fora do rateio pra sempre, sem erro visível. "Auditável" vale pros dados que existem na tabela — não garante que todo comprador que aderiu está nela. |
+| Auditoria com hash encadeado | ✅ Verdadeiro | `fn_registrar_auditoria` (E6), verificado sob concorrência real (workers Jest em paralelo, `integra: true`). Cobre os pontos de mutação listados em `docs/e6-auditoria.md` seção 3 — não é um interceptor que audita *toda* escrita, é instrumentação explícita em pontos específicos (decisão deliberada, documentada). |
+| Transparência de custos na interface | ✅ Verdadeiro | `BreakdownCard` (frontend) mostra status, linha própria, outros participantes anonimizados e a soma explícita — exatamente o critério do OE3 ("comprador reproduz a conta"). |
+| Reputação por sentimento + 4 métricas | ⚠️ **Experimento validado, não integrado ao produto** | A lógica existe e foi validada (Pearson r=0,9428, OE4) — mas **nenhuma rota ou job chama `ReputacaoService.calcularReputacao` para um fornecedor real**; o módulo é só um `Injectable` sem controller ("sem controller ainda: nenhuma rota HTTP foi pedida", comentário no próprio código). O perfil público de fornecedor sempre mostra "reputação ainda não calculada" fora do cenário sintético do experimento. Se a monografia descreve isto como funcionalidade *ao vivo* do produto, é uma divergência real — se descreve como *experimento* que valida a abordagem (que é o que o enunciado do OE4 pede), está correto. |
+
+**Achado adicional, fora da lista pedida, mas relevante pra qualquer
+afirmação sobre "otimização genética do sistema"**: o algoritmo genético
+do OE1 **nunca é chamado pelo backend em runtime** (seção 4). O
+agrupamento de lotes que de fato roda na aplicação (`CasamentoService`) é
+uma heurística TypeScript separada (prioridade por reputação + menor
+desperdício), não o GA. OE1 é um experimento que testa uma hipótese sobre
+o algoritmo isoladamente — e, vale lembrar, o próprio resultado final do
+OE1 (v4/v4.1) foi **honesto-negativo** (critério de ≥15% de redução não
+atingido). Se a monografia afirma que "o sistema forma os lotes usando o
+algoritmo genético", isso não corresponde ao código real.
+
+## 7. README: um desenvolvedor novo consegue rodar o projeto só com ele?
+
+**Não, verificado — nenhum dos três READMEs serve.**
+
+- **`README.md` (raiz)**: datado de 14/09/2026 (primeiro commit do
+  projeto) e nunca atualizado — referencia pastas que **não existem mais**
+  (`optimization/`, `database/` — renomeadas/apagadas desde a migration
+  de E1), nomes de entidade em inglês (`Buyer`, `Supplier`, `Hub`, `Lot`,
+  `Participation` — viola a própria regra #11 do `CLAUDE.md`, nomes em
+  português), marca OE3 e OE4 como "🔜 Planejado" (ambos concluídos há
+  dias), e cita Google Cloud NL API como mecanismo de sentimento (trocado
+  por `transformers.js` local desde o OE4). Seguir este README não
+  funciona.
+- **`apps/backend/README.md`**: 100% boilerplate do `nest new` (não
+  editado uma linha) — zero menção a `.env`, Docker, migrations,
+  `provision-roles.sh` ou `test:rls`.
+- **`apps/frontend/README.md`**: 100% boilerplate do `create-next-app` —
+  zero menção ao backend, variáveis de ambiente, ou que o backend precisa
+  estar rodando.
+- **`AMBIENTE.md`**: é um checklist de preparação de **máquina/contas**
+  (Node, Docker, contas Vercel/Railway/Google Cloud), também datado do
+  início do projeto — não ensina a rodar o estado atual.
+
+**O conhecimento real de "como rodar" existe, mas espalhado**:
+`CLAUDE.md` seção 12 (comandos), `apps/backend/.env.example` (variáveis
+reais necessárias), `apps/backend/scripts/provision-roles.sh` (roles do
+Postgres), `docker-compose.yml` (Postgres local), e `docs/deploy-supabase.md`
+(se for usar Supabase em vez de local). Um desenvolvedor novo conseguiria
+montar o ambiente juntando essas peças — mas não a partir de nenhum README,
+e não sem already saber que precisa procurar em `CLAUDE.md`.
+
+---
+
+## Lista priorizada do que falta
+
+1. **README real** (raiz + backend + frontend) — o mais barato de
+   corrigir e o que mais afeta "alguém de fora conseguir rodar isto". Sem
+   isto, um avaliador que tentar clonar e rodar o projeto vai falhar nos
+   primeiros 2 minutos.
+2. **Dados de demonstração para a defesa** — sem isto, a defesa depende de
+   popular o sistema ao vivo (risco alto de erro sob pressão de tempo) ou
+   de rodar tudo com o banco vazio.
+3. **Corrigir (ou ao menos mitigar) a corrida `aderir`/`fechar`** (item 3)
+   — é a única divergência encontrada entre uma afirmação central da
+   monografia ("rateio auditável") e o comportamento real sob concorrência.
+   Mesmo uma mitigação simples (`SELECT ... FOR UPDATE` na linha do
+   `Lote` antes do snapshot em `fechar`, ou um `pg_advisory_xact_lock` por
+   `loteId`) resolveria.
+4. **Decidir a narrativa do OE1/OE4 na monografia** — confirmar que o
+   texto não afirma que o algoritmo genético forma os lotes em produção
+   (ele não), nem que a reputação é calculada ao vivo (não é) — ambos são
+   experimentos validados, não funcionalidades integradas. Não é um bug de
+   código, é um risco de a banca perguntar "mostra isso rodando" e não
+   existir onde a monografia sugere que existe.
+5. **E7 (SSE + rate limiting)** — 0% feito; decidir se entra no escopo
+   final ou se a monografia deve declarar explicitamente como não feito
+   (como já foi feito honestamente com o resultado do OE1).
+6. **Polimento visual** (loading/error states, destaque de rota ativa,
+   tela admin) — importante pra impressão geral na defesa, mas nenhum
+   destes é um bug de corretude.
+7. **Hospedagem completa** (backend + frontend online) — hoje só o banco
+   está online; decidir se vale o esforço antes da defesa ou se a demo
+   roda local mesmo (mais simples, sem depender de internet/host gratuito
+   acordando a tempo).
+
+---
+
+## Pendência imediata desta sessão
+
+O commit `d49b105` (teste de concorrência + achado documentado) está em
+`main` localmente mas **não foi enviado ao `origin`** — aguardando sua
+aprovação, já que documenta um bug real e eu não queria publicar isso sem
+você ter visto primeiro. Me diga se envio.
