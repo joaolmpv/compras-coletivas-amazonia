@@ -41,6 +41,29 @@ export class LotesController {
     return this.lotes.recusar(id);
   }
 
+  // F3: fechamento simulado (sem logistica real) -- desbloqueia avaliacao
+  // pos-entrega. Ver LotesService.fechar/despachar/entregar/marcarNaoDespachado
+  // e migration 20261204120000.
+  @Post(':id/fechar')
+  fechar(@Param('id') id: string) {
+    return this.lotes.fechar(id);
+  }
+
+  @Post(':id/despachar')
+  despachar(@Param('id') id: string) {
+    return this.lotes.despachar(id);
+  }
+
+  @Post(':id/entregar')
+  entregar(@Param('id') id: string) {
+    return this.lotes.entregar(id);
+  }
+
+  @Post(':id/marcar-nao-despachado')
+  marcarNaoDespachado(@Param('id') id: string) {
+    return this.lotes.marcarNaoDespachado(id);
+  }
+
   @Get(':id/repasse')
   meuRepasse(@Param('id') id: string) {
     return this.lotes.meuRepasse(id);

@@ -149,7 +149,15 @@ describe('AdesaoService', () => {
 
       expect(resultado).toEqual({ items: [pedido], page: 1, pageSize: 20, total: 1 });
       expect(tx.pedidoLote.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ skip: 0, take: 20, orderBy: { id: 'desc' } }),
+        expect.objectContaining({
+          skip: 0,
+          take: 20,
+          orderBy: { id: 'desc' },
+          include: expect.objectContaining({
+            avaliacao: { select: { id: true } },
+            lote: expect.objectContaining({ select: expect.objectContaining({ motivoCancelamento: true }) }),
+          }),
+        }),
       );
     });
   });

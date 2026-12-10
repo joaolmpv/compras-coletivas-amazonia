@@ -11,6 +11,10 @@ describe('LotesController', () => {
       buscarPorId: jest.fn().mockResolvedValue({ id: 'l1' }),
       confirmar: jest.fn().mockResolvedValue({ id: 'l1', status: 'ABERTO' }),
       recusar: jest.fn().mockResolvedValue({ id: 'l1', status: 'CANCELADO' }),
+      fechar: jest.fn().mockResolvedValue({ id: 'l1', status: 'FECHADO' }),
+      despachar: jest.fn().mockResolvedValue({ id: 'l1', status: 'DESPACHADO' }),
+      entregar: jest.fn().mockResolvedValue({ id: 'l1', status: 'ENTREGUE' }),
+      marcarNaoDespachado: jest.fn().mockResolvedValue({ id: 'l1', status: 'CANCELADO' }),
       meuRepasse: jest.fn().mockResolvedValue({ id: 'r1' }),
     };
     controller = new LotesController(lotes as unknown as LotesService);
@@ -34,6 +38,26 @@ describe('LotesController', () => {
   it('recusar delega ao service', async () => {
     await controller.recusar('l1');
     expect(lotes.recusar).toHaveBeenCalledWith('l1');
+  });
+
+  it('fechar delega ao service', async () => {
+    await controller.fechar('l1');
+    expect(lotes.fechar).toHaveBeenCalledWith('l1');
+  });
+
+  it('despachar delega ao service', async () => {
+    await controller.despachar('l1');
+    expect(lotes.despachar).toHaveBeenCalledWith('l1');
+  });
+
+  it('entregar delega ao service', async () => {
+    await controller.entregar('l1');
+    expect(lotes.entregar).toHaveBeenCalledWith('l1');
+  });
+
+  it('marcarNaoDespachado delega ao service', async () => {
+    await controller.marcarNaoDespachado('l1');
+    expect(lotes.marcarNaoDespachado).toHaveBeenCalledWith('l1');
   });
 
   it('meuRepasse delega ao service', async () => {

@@ -25,8 +25,10 @@
 -- usa uma conexao de verdade pra exercitar o enforcement de membership.
 --
 -- Casos cobertos:
---   1. Comprador A ve so as proprias linhas (Comprador, PedidoLote, Avaliacao).
---   2. Sem app.comprador_id, nenhuma linha visivel (fail-closed).
+--   1. Comprador A ve so as proprias linhas em Comprador/PedidoLote; Avaliacao
+--      e publica desde 04/12/2026 (F3) -- ve a de qualquer comprador.
+--   2. Sem app.comprador_id, Comprador/PedidoLote ficam fail-closed; Avaliacao
+--      continua visivel (publica, nao depende de identidade).
 --   3. GRANT por coluna em PedidoLote (costShare bloqueado, UPDATE bloqueado).
 --   4. fn_breakdown_lote: fail-closed, restrito a participante, anonimiza
 --      demais participantes, resistente a ataque de tabela temporaria.
@@ -167,9 +169,18 @@ BEGIN
   SELECT EXISTS(SELECT 1 FROM "PedidoLote" WHERE id = 'test_pedido_b')    INTO ve_pedido_b;
   SELECT EXISTS(SELECT 1 FROM "Avaliacao"  WHERE id = 'test_avaliacao_b') INTO ve_avaliacao_b;
 
+  -- Avaliacao: atualizado em 04/12/2026 (migration 20261204120000,
+  -- politica avaliacao_select_publico) -- "historico de avaliacoes
+  -- publicas" (F3, roadmap) exige que QUALQUER comprador veja a Avaliacao
+  -- de QUALQUER outro, nao so a propria. Antes desta migration o caso
+  -- esperava cnt_avaliacao=1 e NOT ve_avaliacao_b (so a propria) -- agora
+  -- e o oposto de proposito, politicas permissivas se somam em OR com
+  -- avaliacao_own (que continua existindo, so deixou de ser a UNICA).
+  -- Comprador/PedidoLote continuam privados (sem policy nova nessas
+  -- tabelas) -- so Avaliacao mudou.
   PERFORM pg_temp.registrar(
-    'caso 1: Comprador A ve so as proprias linhas',
-    cnt_comprador = 1 AND cnt_pedido = 1 AND cnt_avaliacao = 1 AND NOT ve_pedido_b AND NOT ve_avaliacao_b,
+    'caso 1: Comprador A ve as proprias linhas (Comprador/PedidoLote privados; Avaliacao publica desde 04/12/2026)',
+    cnt_comprador = 1 AND cnt_pedido = 1 AND cnt_avaliacao = 2 AND NOT ve_pedido_b AND ve_avaliacao_b,
     format('Comprador=%s PedidoLote=%s Avaliacao=%s ve_pedido_b=%s ve_avaliacao_b=%s',
       cnt_comprador, cnt_pedido, cnt_avaliacao, ve_pedido_b, ve_avaliacao_b)
   );
@@ -193,9 +204,14 @@ BEGIN
   SELECT count(*) INTO cnt_pedido    FROM "PedidoLote" WHERE id IN ('test_pedido_a', 'test_pedido_b');
   SELECT count(*) INTO cnt_avaliacao FROM "Avaliacao"  WHERE id IN ('test_avaliacao_a', 'test_avaliacao_b');
 
+  -- Avaliacao: atualizado em 04/12/2026 (mesma razao do caso 1) --
+  -- avaliacao_select_publico nao exige app.comprador_id (USING(true) sem
+  -- condicao nenhuma) -- GET /avaliacoes publico (sem guard) tambem roda
+  -- como app_comprador sem identidade, e precisa continuar vendo. So
+  -- Comprador/PedidoLote continuam fail-closed sem identidade.
   PERFORM pg_temp.registrar(
-    'caso 2: sem app.comprador_id, fail-closed',
-    cnt_comprador = 0 AND cnt_pedido = 0 AND cnt_avaliacao = 0,
+    'caso 2: sem app.comprador_id, fail-closed em Comprador/PedidoLote (Avaliacao publica nao depende de identidade)',
+    cnt_comprador = 0 AND cnt_pedido = 0 AND cnt_avaliacao = 2,
     format('Comprador=%s PedidoLote=%s Avaliacao=%s', cnt_comprador, cnt_pedido, cnt_avaliacao)
   );
 END
@@ -1294,6 +1310,100 @@ BEGIN
   SET LOCAL ROLE app_admin;
   SELECT count(*) INTO cnt FROM "DocumentoSimulado" WHERE id = 'test_doc_simulado_1';
   PERFORM pg_temp.registrar('caso 21h: app_admin ve DocumentoSimulado (auditoria)', cnt = 1);
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 22: fechamento de lote (F3) -- transicoes novas + GRANT/politica
+-- de app_service em Lote.totalCost/dispatchDate; avaliacao_select_publico
+-- pra quem nao tem NENHUMA avaliacao propria (migration 20261204120000) ----
+
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "createdAt") VALUES
+  ('test_lote_fechamento', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 10, now());
+
+INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade") VALUES
+  ('test_pedido_fechamento', 'test_lote_fechamento', 'test_comprador_a', 10);
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_service;
+
+  UPDATE "Lote" SET status = 'FECHADO', "totalCost" = 2750 WHERE id = 'test_lote_fechamento';
+  SELECT count(*) INTO cnt FROM "Lote"
+    WHERE id = 'test_lote_fechamento' AND status = 'FECHADO' AND "totalCost" = 2750;
+  PERFORM pg_temp.registrar('caso 22a: app_service fecha o lote (ABERTO->FECHADO) e grava totalCost', cnt = 1);
+
+  UPDATE "PedidoLote" SET "costShare" = 2750 WHERE id = 'test_pedido_fechamento';
+  SELECT count(*) INTO cnt FROM "PedidoLote" WHERE id = 'test_pedido_fechamento' AND "costShare" = 2750;
+  PERFORM pg_temp.registrar('caso 22b: app_service grava PedidoLote.costShare no fechamento (grant ja existia desde 29/10)', cnt = 1);
+
+  UPDATE "Lote" SET status = 'DESPACHADO', "dispatchDate" = now() WHERE id = 'test_lote_fechamento';
+  SELECT count(*) INTO cnt FROM "Lote"
+    WHERE id = 'test_lote_fechamento' AND status = 'DESPACHADO' AND "dispatchDate" IS NOT NULL;
+  PERFORM pg_temp.registrar('caso 22c: app_service despacha o lote (FECHADO->DESPACHADO) e grava dispatchDate', cnt = 1);
+
+  UPDATE "Lote" SET status = 'ENTREGUE' WHERE id = 'test_lote_fechamento';
+  SELECT count(*) INTO cnt FROM "Lote" WHERE id = 'test_lote_fechamento' AND status = 'ENTREGUE';
+  PERFORM pg_temp.registrar('caso 22d: app_service confirma entrega (DESPACHADO->ENTREGUE)', cnt = 1);
+
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  -- app_fornecedor so tem GRANT UPDATE em (status, motivoCancelamento) --
+  -- totalCost/dispatchDate sao exclusivos de app_service (mesmo espirito
+  -- do caso 15c, so que pra app_fornecedor em vez de app_admin).
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+  BEGIN
+    UPDATE "Lote" SET "totalCost" = 1 WHERE id = 'test_lote_fechamento';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 22e: app_fornecedor UPDATE em totalCost (coluna nao concedida) bloqueado', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  -- fn_lote_valida_transicao e role-agnostico -- rejeita ENTREGUE->ABERTO
+  -- mesmo vindo de app_service (que tem o GRANT, mas o trigger nao deixa).
+  SET LOCAL ROLE app_service;
+  BEGIN
+    UPDATE "Lote" SET status = 'ABERTO' WHERE id = 'test_lote_fechamento';
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 22f: trigger rejeita transicao invalida (ENTREGUE->ABERTO) mesmo vinda de app_service', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  -- test_comprador_c nao tem NENHUMA avaliacao propria (nem como autor) --
+  -- antes da migration 20261204120000 isso daria cnt=0 (politica antiga
+  -- so deixava ver a propria). Agora ve as duas, confirmando que a
+  -- visibilidade publica nao depende de o comprador ter alguma avaliacao
+  -- sua (diferente dos casos 1/2, que usam comprador_a/sem identidade).
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_c';
+  SELECT count(*) INTO cnt FROM "Avaliacao" WHERE id IN ('test_avaliacao_a', 'test_avaliacao_b');
+  PERFORM pg_temp.registrar(
+    'caso 22g: avaliacao_select_publico -- comprador sem nenhuma avaliacao propria ve as de outros',
+    cnt = 2
+  );
   RESET ROLE;
 END
 $$;
