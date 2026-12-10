@@ -148,7 +148,7 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 
 **Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) ficou fora do escopo deste job — implementado depois, como pré-requisito do F3 (ver seção 10 e o bloco F3 abaixo).
 
-Próxima etapa: D1 (deploy), E6 (auditoria) ou E7 (SSE/rate limiting) — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos).
+Próxima etapa: E6 (auditoria) ou E7 (SSE/rate limiting) — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Deploy (D1) concluído.
 
 ---
 
@@ -285,11 +285,13 @@ Próxima etapa: D1 (deploy), E6 (auditoria) ou E7 (SSE/rate limiting) — ver ro
 - Achado real de RLS: `GRANT UPDATE` em `Fornecedor` pro `app_fornecedor` nunca tinha lista de colunas (cobria `reputationScore` também, só a DTO protegia) — corrigido pra só `name`
 - `test:rls`: 88 → 94 casos (23a–23f)
 
-**D1 — Deploy no Supabase** (branch: `feature/d1-deploy`)
-- Projeto Supabase (não o projeto de testes da E1 — novo projeto)
-- Variáveis de ambiente no `.env` (nunca no git)
-- Migrations aplicadas no Supabase
-- Smoke test de autenticação e catálogo no ambiente de produção
+**D1 — Deploy no Supabase** ✅ concluído (commit `5ac8539`, 09/12/2026) — ver `docs/deploy-supabase.md` pro runbook completo
+- Projeto Supabase novo (não o de testes da E1); migrations aplicadas via `prisma migrate deploy` pela porta 5432 (direta) — este ambiente só alcança a 6543 (pooler em modo transação), que **trava** o `migrate deploy` por não suportar os advisory locks do Prisma Migrate
+- 2 correções manuais de privilégio necessárias antes das migrations passarem (GRANT dos roles `app_*` a `postgres`; `GRANT CREATE ON SCHEMA public TO app_definer`, revogado depois)
+- **3 achados reais pós-deploy, corrigidos**: (1) `DATABASE_URL` nunca deve autenticar como `postgres` — tem `BYPASSRLS` por padrão no Supabase, quebraria o fail-closed do projeto; corrigido pra autenticar como `app_backend`; (2) `anon`/`authenticated` ganharam `GRANT` automático (`REFERENCES`/`TRIGGER`/`TRUNCATE`) em toda tabela, via `ALTER DEFAULT PRIVILEGES` que o próprio Supabase configura — revogado (migration `20261209100000`, condicional, não afeta local); (3) `Usuario`/`SessaoRefreshToken`/`LogAuditoria` apareceram com RLS habilitada **sem nenhuma política** no Supabase (nenhuma migration deste repo fez isso) — quebrava login de verdade (`app_auth` via 0 linhas) — corrigido restaurando o desenho original (migration `20261209110000`)
+- Achado lateral: `SET ROLE` sem `LOCAL` numa conexão ad-hoc via pooler vazou pra chamadas seguintes (Supavisor reusa a conexão de backend) — documentado como cuidado operacional
+- `test:rls`: 94/94 casos + todos os de `rls-app-backend.sql` contra o Supabase, mesmos números do local; smoke test real (cadastro + login + catálogo) rodado e limpo depois
+- Código não usa as chaves `SUPABASE_PUBLISHABLE_KEY`/`SUPABASE_SECRET_KEY` (gravadas no `.env` a pedido, sem uso real — só `DATABASE_URL`/`DIRECT_URL` via Prisma)
 
 **E6 — Auditoria** (branch: `feature/be-e6-auditoria`)
 - Hash encadeado em `LogAuditoria` (calculado por `app_service` no INSERT)
@@ -425,4 +427,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experime
 
 ---
 
-*Última atualização: 08/12/2026 — OE4 (reputação) concluído, Pearson r=0,9428 (critério ≥0,6 atingido). Os 4 OEs do TCC estão com critério avaliado. Próxima etapa: D1 (deploy), E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é 09/12/2026*
+*Última atualização: 09/12/2026 — D1 (deploy no Supabase) concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
