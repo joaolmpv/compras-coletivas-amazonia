@@ -148,7 +148,7 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 
 **Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) ficou fora do escopo deste job — implementado depois, como pré-requisito do F3 (ver seção 10 e o bloco F3 abaixo).
 
-Próxima etapa: OE4 — ver roadmap seção 7, semana 3.
+Próxima etapa: D1 (deploy), E6 (auditoria) ou E7 (SSE/rate limiting) — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos).
 
 ---
 
@@ -276,13 +276,14 @@ Próxima etapa: OE4 — ver roadmap seção 7, semana 3.
 - Mudança de comportamento deliberada: `Avaliacao` passou a ser pública para leitura (antes só o próprio comprador via `avaliacao_own`) — quebrou 2 asserções antigas do `test:rls` (casos 1/2, desde a E1), atualizadas com o motivo documentado
 - `test:rls`: 81 → 88 casos (22a–22g); 219 unit + 100 e2e passando; `migrate diff --exit-code = 0`; lint/`tsc`/`next build` limpos
 
-**OE4 — Reputação** (branch: `feature/be-oe4-reputacao`)
-- Integração Google Cloud NL API (análise de sentimento de texto de avaliação)
-- 4 métricas operacionais do banco: taxa de entrega no prazo, índice de cancelamento, pontualidade de despacho, fidelidade de quantidade
-- Índice composto: `score = 0.4 * sentimento + 0.6 * media_metricas`
-- Dados simulados de fornecedores (mínimo 20 avaliações por fornecedor)
-- Calcular correlação de Pearson entre índice e desempenho histórico
-- Critério: Pearson ≥ 0,6
+**OE4 — Reputação** ✅ concluído (commit `37c48b8`, 08/12/2026) — ver `docs/oe4-parametros.md` pro histórico completo de decisões
+- **API de sentimento trocada 2x, por decisão do usuário**: Google Cloud NL (enunciado original, billing pré-pago inviável) → HuggingFace Inference API (grátis, decisão 1) → **transformers.js local** (decisão 2, depois de testar de verdade contra a conta real do usuário e confirmar `402 Purchase pre-paid credits` em 3 modelos diferentes — a rota "Inference Providers" da HF não tem mais tier grátis). Mesmo modelo do enunciado (`cardiffnlp/twitter-xlm-roberta-base-sentiment`), rodando via ONNX (`onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`), sem chamada de rede em runtime
+- 4 métricas operacionais com 2 ajustes forçados pelo schema real (`StatusIntencaoCompra` não tem `ACEITA`/`RECUSADA`; `Lote` não tem `updatedAt`) — ver seção 2 de `docs/oe4-parametros.md` pras fórmulas exatas
+- Índice composto com pesos explícitos por métrica (30/20/20/15/15), substituindo a fórmula `0,4/0,6` do enunciado — decisão do usuário
+- Dados simulados: 50 fornecedores com parâmetro **oculto** de qualidade (`thetaF`), nunca usado em nenhuma fórmula de score — só gera com ruído os dados observáveis. Mesma metodologia de validação sintética do OE1
+- **Resultado honesto (primeira e única execução, nenhum parâmetro reajustado depois)**: Pearson r = 0,9428 — critério ≥0,6 **atingido**
+- Achado real de RLS: `GRANT UPDATE` em `Fornecedor` pro `app_fornecedor` nunca tinha lista de colunas (cobria `reputationScore` também, só a DTO protegia) — corrigido pra só `name`
+- `test:rls`: 88 → 94 casos (23a–23f)
 
 **D1 — Deploy no Supabase** (branch: `feature/d1-deploy`)
 - Projeto Supabase (não o projeto de testes da E1 — novo projeto)
@@ -424,4 +425,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experime
 
 ---
 
-*Última atualização: 05/12/2026 — F3 (frontend: reputação) concluído, incluindo a máquina de estados de fechamento de lote (pré-requisito que faltava desde a E5) e correção de um bug real de RLS em Pagamento/Repasse. Próxima etapa: OE4, ou polimento visual do F1/F2/F3, aguardando decisão do usuário*
+*Última atualização: 08/12/2026 — OE4 (reputação) concluído, Pearson r=0,9428 (critério ≥0,6 atingido). Os 4 OEs do TCC estão com critério avaliado. Próxima etapa: D1 (deploy), E6 (auditoria), E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é 09/12/2026*
