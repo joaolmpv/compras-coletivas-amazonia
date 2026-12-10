@@ -30,10 +30,15 @@ from parametros import (
     GA_POPULACAO,
     GA_TOURNSIZE,
     HUB_CAPACIDADE_M3,
+    HUB_CUSTO_FIXO_DESPACHO,
     HUB_DISTANCIA_KM,
+    LIMIAR_ADAPTATIVO_FRACAO_MAX,
+    LIMIAR_ADAPTATIVO_FRACAO_MIN,
+    LIMIAR_SEGMENTO_POR_PERIODO,
     LIMIAR_TEMPORAL_DIAS,
     MAX_LOTES_POR_GRUPO,
     RODOVIARIO_RS_POR_TON_KM,
+    SEGMENTOS,
 )
 
 
@@ -364,3 +369,269 @@ def estrategia_kmeans_ga_nsga2(pedidos, seed, m):
 def estrategia_ag_direto_nsga2(pedidos, seed):
     clusters = _clusters_identidade(pedidos)
     return _rodar_ga_nsga2(clusters, seed)
+
+
+# ---------------------------------------------------------------------------
+# v4 (D-A): limiar de fechamento adaptativo por segmento (hub, periodo),
+# virando gene real do AG -- nao mais fixo como em greedy_volume/kmeans_ga
+# (v3). Mantido SEPARADO de _rodar_ga_nsga2 (mesmo motivo de sempre: nao
+# alterar o que v3 ja rodou e reportou). "Categoria de produto" (terceira
+# dimensao da D-A) nao existe no modelo de pedidos -- nao foi inventada sem
+# fonte; ver PARAMETROS.md.
+#
+# Cromossomo: [genes_de_atribuicao (um por cluster, inteiros, como sempre) |
+# genes_de_limiar (um por segmento, reais, em [LIMIAR_ADAPTATIVO_FRACAO_MIN,
+# LIMIAR_ADAPTATIVO_FRACAO_MAX])]. Crossover/mutacao aplicados SEPARADAMENTE
+# por tipo de gene (recorte padrao do DEAP pra cromossomo misto) -- nunca um
+# cxTwoPoint/mutUniformInt flat, que poderia trocar um inteiro de atribuicao
+# por um real de limiar (ou vice-versa) e quebrar a semantica.
+# ---------------------------------------------------------------------------
+
+def custo_total_particao_v4(lotes, limiares_por_segmento):
+    """Como custo_total_particao, mas com penalidade de subutilizacao: lote
+    abaixo do limiar adaptativo do seu segmento soma
+    HUB_CUSTO_FIXO_DESPACHO[hub] * fracao_vazia -- reaproveita um parametro
+    que ja tem fonte, sem introduzir peso novo sem justificativa (ver
+    PARAMETROS.md, secao v4)."""
+    total = 0.0
+    for lote in lotes:
+        if not lote:
+            continue
+        hub = lote[0]["hub"]
+        periodo = lote[0]["periodo"]
+        peso_kg = sum(p["peso_kg"] for p in lote)
+        volume_m3 = sum(p["volume_m3"] for p in lote)
+
+        _modal, custo = menor_custo_modal(peso_kg, hub, periodo)
+        total += custo
+
+        capacidade = HUB_CAPACIDADE_M3[hub]
+        if volume_m3 > capacidade:
+            excedente_kg = (volume_m3 - capacidade) * DENSIDADE_CARGA_KG_POR_M3
+            total += (
+                (excedente_kg / 1000.0)
+                * HUB_DISTANCIA_KM[hub]
+                * RODOVIARIO_RS_POR_TON_KM
+                * 5
+            )
+
+        limiar_fracao = limiares_por_segmento[(hub, periodo)]
+        limiar_volume = capacidade * limiar_fracao
+        if volume_m3 < limiar_volume:
+            fracao_vazia = (limiar_volume - volume_m3) / limiar_volume
+            total += HUB_CUSTO_FIXO_DESPACHO[hub] * fracao_vazia
+    return total
+
+
+def _montar_lotes_e_limiares(individuo, clusters, n_assignment):
+    assignment = individuo[:n_assignment]
+    limiares_lista = individuo[n_assignment:]
+    limiares_por_segmento = dict(zip(SEGMENTOS, limiares_lista))
+    lotes = _montar_lotes_de_assignment(assignment, clusters)
+    return lotes, limiares_por_segmento
+
+
+def _clip_limiares(limiares):
+    return [
+        min(LIMIAR_ADAPTATIVO_FRACAO_MAX, max(LIMIAR_ADAPTATIVO_FRACAO_MIN, v))
+        for v in limiares
+    ]
+
+
+def _mate_adaptativo(ind1, ind2, n_assignment):
+    a1, l1 = list(ind1[:n_assignment]), list(ind1[n_assignment:])
+    a2, l2 = list(ind2[:n_assignment]), list(ind2[n_assignment:])
+    tools.cxTwoPoint(a1, a2)
+    tools.cxBlend(l1, l2, alpha=0.5)
+    l1, l2 = _clip_limiares(l1), _clip_limiares(l2)
+    ind1[:] = a1 + l1
+    ind2[:] = a2 + l2
+    return ind1, ind2
+
+
+def _mutate_adaptativo(individuo, n_assignment):
+    assignment = list(individuo[:n_assignment])
+    limiares = list(individuo[n_assignment:])
+    (assignment,) = tools.mutUniformInt(
+        assignment, low=0, up=MAX_LOTES_POR_GRUPO - 1, indpb=0.2
+    )
+    (limiares,) = tools.mutGaussian(limiares, mu=0.0, sigma=0.1, indpb=0.2)
+    limiares = _clip_limiares(limiares)
+    individuo[:] = assignment + limiares
+    return (individuo,)
+
+
+def _rodar_ga_nsga2_adaptativo(clusters, seed):
+    n_assignment = len(clusters)
+
+    if not hasattr(creator, "FitnessMulti"):
+        creator.create("FitnessMulti", base.Fitness, weights=(-1.0, -1.0))
+        creator.create("IndividualMulti", list, fitness=creator.FitnessMulti)
+
+    random.seed(seed)
+    np.random.seed(seed)
+
+    def criar_individuo():
+        assignment = [random.randint(0, MAX_LOTES_POR_GRUPO - 1) for _ in range(n_assignment)]
+        limiares = [
+            random.uniform(LIMIAR_ADAPTATIVO_FRACAO_MIN, LIMIAR_ADAPTATIVO_FRACAO_MAX)
+            for _ in SEGMENTOS
+        ]
+        return creator.IndividualMulti(assignment + limiares)
+
+    def avaliar(individuo):
+        lotes, limiares_por_segmento = _montar_lotes_e_limiares(individuo, clusters, n_assignment)
+        custo = custo_total_particao_v4(lotes, limiares_por_segmento)
+        esperas = tempo_espera_particao(lotes)
+        espera_media = sum(esperas) / len(esperas) if esperas else 0.0
+        return custo, espera_media
+
+    toolbox = base.Toolbox()
+    toolbox.register("individual", criar_individuo)
+    toolbox.register("population", tools.initRepeat, list, toolbox.individual)
+    toolbox.register("evaluate", avaliar)
+    toolbox.register("mate", _mate_adaptativo, n_assignment=n_assignment)
+    toolbox.register("mutate", _mutate_adaptativo, n_assignment=n_assignment)
+    toolbox.register("select", tools.selNSGA2)
+
+    populacao = toolbox.population(n=GA_POPULACAO)
+    for ind, fit in zip(populacao, map(toolbox.evaluate, populacao)):
+        ind.fitness.values = fit
+    populacao = toolbox.select(populacao, len(populacao))
+
+    minimos_custo_por_geracao = [min(ind.fitness.values[0] for ind in populacao)]
+
+    for _gen in range(1, GA_GERACOES_V3):
+        descendentes = tools.selTournamentDCD(populacao, len(populacao))
+        descendentes = [toolbox.clone(ind) for ind in descendentes]
+
+        for ind1, ind2 in zip(descendentes[::2], descendentes[1::2]):
+            if random.random() <= GA_CXPB:
+                toolbox.mate(ind1, ind2)
+            if random.random() <= GA_MUTPB:
+                toolbox.mutate(ind1)
+            if random.random() <= GA_MUTPB:
+                toolbox.mutate(ind2)
+            del ind1.fitness.values
+            del ind2.fitness.values
+
+        invalidos = [ind for ind in descendentes if not ind.fitness.valid]
+        for ind, fit in zip(invalidos, map(toolbox.evaluate, invalidos)):
+            ind.fitness.values = fit
+
+        populacao = toolbox.select(populacao + descendentes, GA_POPULACAO)
+        minimos_custo_por_geracao.append(min(ind.fitness.values[0] for ind in populacao))
+
+    custo_final_min = minimos_custo_por_geracao[-1]
+    geracao_convergencia = next(
+        g for g, valor in enumerate(minimos_custo_por_geracao) if np.isclose(valor, custo_final_min)
+    )
+
+    frente = tools.sortNondominated(populacao, len(populacao), first_front_only=True)[0]
+    frente_pareto = []
+    vistos = set()
+    for ind in frente:
+        chave = ind.fitness.values
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        custo, espera = ind.fitness.values
+        lotes, limiares_por_segmento = _montar_lotes_e_limiares(ind, clusters, n_assignment)
+        frente_pareto.append(
+            {
+                "custo": custo,
+                "espera_media": espera,
+                "lotes": lotes,
+                "limiares_por_segmento": limiares_por_segmento,
+            }
+        )
+    frente_pareto.sort(key=lambda p: p["custo"])
+
+    return frente_pareto, minimos_custo_por_geracao, geracao_convergencia
+
+
+def estrategia_kmeans_ga_adaptativo(pedidos, seed, m):
+    clusters = _clusterizar(pedidos, m)
+    return _rodar_ga_nsga2_adaptativo(clusters, seed)
+
+
+# ---------------------------------------------------------------------------
+# v4.1 (D-A, redesenho): limiar deixa de ser gene do AG (v4 deu resultado
+# pior -- o AG explorava o limite inferior do gene em vez de formar lotes
+# melhores, ver PARAMETROS.md secao v4) e passa a ser REGRA DE NEGOCIO fixa
+# por periodo (LIMIAR_SEGMENTO_POR_PERIODO) -- pre-filtro ANTES do AG, nao
+# mais parte da fitness. O AG volta a ter exatamente o cromossomo da v3 (so
+# genes de atribuicao, nenhum gene de limiar) -- so que agora rodando
+# SOMENTE sobre os clusters elegiveis (volume >= limiar_segmento x
+# capacidade_hub). Clusters abaixo do limiar nao entram no problema de
+# otimizacao do AG -- seus pedidos vao, agrupados por segmento, num unico
+# "lote nao otimizado" que ainda e custeado normalmente (nenhuma demanda e
+# descartada da comparacao).
+# ---------------------------------------------------------------------------
+
+def _filtrar_clusters_por_limiar_segmento(clusters):
+    """Retorna (clusters_elegiveis, excluidos_por_segmento) -- excluidos e um
+    dict {(hub, periodo): [pedidos]} com os pedidos de TODOS os clusters
+    daquele segmento que nao atingiram o limiar, juntados num unico lote."""
+    elegiveis = []
+    excluidos_por_segmento = defaultdict(list)
+    for cluster in clusters:
+        hub, periodo = cluster["hub"], cluster["periodo"]
+        volume_total = sum(p["volume_m3"] for p in cluster["pedidos"])
+        limiar_volume = LIMIAR_SEGMENTO_POR_PERIODO[periodo] * HUB_CAPACIDADE_M3[hub]
+        if volume_total >= limiar_volume:
+            elegiveis.append(cluster)
+        else:
+            excluidos_por_segmento[(hub, periodo)].extend(cluster["pedidos"])
+    return elegiveis, excluidos_por_segmento
+
+
+def estrategia_kmeans_ga_v4_1(pedidos, seed, m):
+    clusters = _clusterizar(pedidos, m)
+    elegiveis, excluidos_por_segmento = _filtrar_clusters_por_limiar_segmento(clusters)
+    lotes_excluidos = [lista for lista in excluidos_por_segmento.values() if lista]
+
+    if len(elegiveis) < 2:
+        # Caso extremo -- achado real rodando o experimento (nao so
+        # teorico): com 0 ou 1 cluster elegivel nao ha NENHUMA decisao de
+        # verdade pro AG tomar (0 = nada a otimizar; 1 = um unico cluster
+        # sempre forma um unico lote, seja qual for o gene -- custo
+        # identico). Alem de nao ter sentido rodar um AG sem escolha real,
+        # tools.cxTwoPoint (reusado sem alteracao de _rodar_ga_nsga2) exige
+        # cromossomo de tamanho >= 2 -- com 1 cluster ele quebra
+        # (ValueError: empty range in randint(1, 0)).
+        lotes_elegiveis = [c["pedidos"] for c in elegiveis]
+        lotes = lotes_elegiveis + lotes_excluidos
+        custo = custo_total_particao(lotes)
+        esperas = tempo_espera_particao(lotes)
+        espera_media = sum(esperas) / len(esperas) if esperas else 0.0
+        ponto_unico = {"custo": custo, "espera_media": espera_media, "lotes": lotes}
+        return [ponto_unico], [custo], 0
+
+    # Nucleo do AG reusado SEM NENHUMA alteracao (mesma funcao da v3) --
+    # roda so sobre os clusters elegiveis.
+    frente_pareto, minimos_custo_por_geracao, geracao_convergencia = _rodar_ga_nsga2(elegiveis, seed)
+
+    custo_fixo_excluidos = custo_total_particao(lotes_excluidos) if lotes_excluidos else 0.0
+    esperas_excluidos = tempo_espera_particao(lotes_excluidos) if lotes_excluidos else []
+
+    frente_ajustada = []
+    for ponto in frente_pareto:
+        esperas_elegiveis = tempo_espera_particao(ponto["lotes"])
+        todas_esperas = esperas_elegiveis + esperas_excluidos
+        espera_media_total = sum(todas_esperas) / len(todas_esperas) if todas_esperas else 0.0
+        frente_ajustada.append(
+            {
+                "custo": ponto["custo"] + custo_fixo_excluidos,
+                "espera_media": espera_media_total,
+                "lotes": ponto["lotes"] + lotes_excluidos,
+            }
+        )
+
+    # custo_fixo_excluidos e CONSTANTE (nao depende da decisao do AG) -- soma
+    # uniforme desloca a curva de convergencia sem mudar seu formato, mantem
+    # o relatorio consistente com o custo final (que tambem inclui os
+    # excluidos).
+    minimos_ajustados = [v + custo_fixo_excluidos for v in minimos_custo_por_geracao]
+
+    return frente_ajustada, minimos_ajustados, geracao_convergencia

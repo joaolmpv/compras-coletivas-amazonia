@@ -57,6 +57,37 @@ GA_GERACOES_V3 = 90
 
 LIMIAR_TEMPORAL_DIAS = 3
 
+# --- v4: limiar adaptativo por segmento (D-A) -------------------------------
+# Segmento = (hub, periodo) -- reaproveita o MESMO agrupamento que
+# agrupar_por_hub_periodo() ja usa pra clusterizar; cobre as duas dimensoes de
+# D-A que existem de verdade no modelo (regiao = hub, janela sazonal =
+# periodo). "Categoria de produto" (a terceira dimensao citada na D-A) NAO
+# existe no modelo de pedidos -- nao foi inventada sem fonte, fica registrada
+# como lacuna em PARAMETROS.md.
+PERIODOS = ["cheia", "seca"]
+SEGMENTOS = [(hub, periodo) for hub in HUBS for periodo in PERIODOS]
+
+# Faixa do gene de limiar adaptativo (fracao da capacidade do hub) -- MESMA
+# faixa de LIMIAR_VOLUME_FRACOES_CANDIDATAS (0.5 a 1.0) usada no ajuste do
+# greedy_volume, de proposito: o AG adaptativo nao pode ter um espaco de
+# busca maior que a baseline fixa so por causa da faixa do gene, senao a
+# comparacao fica enviesada antes mesmo de rodar.
+LIMIAR_ADAPTATIVO_FRACAO_MIN = 0.5
+LIMIAR_ADAPTATIVO_FRACAO_MAX = 1.0
+
+# Penalidade de subutilizacao (v4): quando um lote fica abaixo do limiar
+# adaptativo do seu segmento, soma-se custo_fixo_despacho_do_hub * fracao
+# vazia -- reaproveita HUB_CUSTO_FIXO_DESPACHO (ja tem fonte, ver
+# PARAMETROS.md), sem introduzir uma constante de peso nova sem justificativa.
+
+# --- v4.1: limiar como REGRA DE NEGOCIO fixa por periodo (nao mais gene do
+# AG) -- ver PARAMETROS.md, secao v4.1, para o desenho completo e a
+# justificativa de cada valor. Premissa fornecida pelo autor (28/11-01/12/2026).
+LIMIAR_SEGMENTO_POR_PERIODO = {
+    "cheia": 0.6,
+    "seca": 0.4,
+}
+
 TAMANHOS_INSTANCIA = [10, 50, 200]
 N_RUNS = 30
 
