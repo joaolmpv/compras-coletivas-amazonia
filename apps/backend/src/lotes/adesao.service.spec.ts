@@ -4,8 +4,8 @@ import { Prisma } from '@prisma/client';
 
 function buildTxMock() {
   return {
-    lote: { findUnique: jest.fn() },
-    pedidoLote: { create: jest.fn() },
+    lote: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn() },
+    pedidoLote: { create: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     $queryRaw: jest.fn(),
   };
 }
@@ -120,6 +120,37 @@ describe('AdesaoService', () => {
       await expect(service.breakdown('c1', 'l-de-outro-comprador')).rejects.toMatchObject({
         code: 'RECURSO_NAO_ENCONTRADO',
       });
+    });
+  });
+
+  describe('listarDisponiveis', () => {
+    it('filtra por status ABERTO e pagina sem exigir identidade (RLS ja restringe o catalogo de leitura)', async () => {
+      const lote = { id: 'l1', status: 'ABERTO', produto: { name: 'Produto X' }, hub: { name: 'Hub X' } };
+      tx.lote.findMany.mockResolvedValue([lote]);
+      tx.lote.count.mockResolvedValue(1);
+
+      const resultado = await service.listarDisponiveis({ page: 1, pageSize: 20 });
+
+      expect(resultado).toEqual({ items: [lote], page: 1, pageSize: 20, total: 1 });
+      expect(tx.lote.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { status: 'ABERTO' }, skip: 0, take: 20 }),
+      );
+      expect(tx.lote.count).toHaveBeenCalledWith({ where: { status: 'ABERTO' } });
+    });
+  });
+
+  describe('meusPedidos', () => {
+    it('pagina os PedidoLote (RLS pedidolote_own ja restringe ao proprio comprador)', async () => {
+      const pedido = { id: 'pl1', quantidade: 10, lote: { status: 'ABERTO', totalCost: 90 } };
+      tx.pedidoLote.findMany.mockResolvedValue([pedido]);
+      tx.pedidoLote.count.mockResolvedValue(1);
+
+      const resultado = await service.meusPedidos({ page: 1, pageSize: 20 });
+
+      expect(resultado).toEqual({ items: [pedido], page: 1, pageSize: 20, total: 1 });
+      expect(tx.pedidoLote.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 0, take: 20, orderBy: { id: 'desc' } }),
+      );
     });
   });
 
