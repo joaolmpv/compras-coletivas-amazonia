@@ -1,0 +1,20 @@
+-- Bug encontrado pelo proprio teste e2e (nao em producao): o GRANT INSERT
+-- por coluna da migration anterior (20261125163741) excluiu "status" de
+-- proposito, assumindo que o Prisma deixaria o DEFAULT do banco (ATIVA)
+-- entrar em jogo sem precisar de INSERT nessa coluna.
+--
+-- Essa suposicao estava errada -- confirmado com log de query do Prisma
+-- (DEBUG=prisma:query): o Prisma Client SEMPRE inclui explicitamente no
+-- INSERT qualquer coluna com @default(...) no schema, calculando o valor
+-- no client (CAST($n::text AS "StatusIntencaoCompra") com o literal
+-- 'ATIVA'), nunca delegando pro DEFAULT do Postgres -- mesmo
+-- comportamento, nao por acaso, do "createdAt" (@default(now())), que
+-- por isso ja estava no GRANT. Esse fato vale pra QUALQUER campo com
+-- @default no projeto, nao so este -- registrar em design-backend.md.
+--
+-- Nao e uma brecha de seguranca conceder isto: CriarIntencaoSchema (Zod)
+-- nem tem campo "status" -- um valor extra no payload e descartado pelo
+-- modo "strip" padrao do Zod antes de chegar no service, que sempre
+-- monta o create() so com os campos do DTO + compradorId. O comprador
+-- nunca tem como influenciar o valor enviado, goste ou nao o GRANT.
+GRANT INSERT ("status") ON "IntencaoCompra" TO app_comprador;

@@ -506,6 +506,23 @@ REVOKE UPDATE ON "PedidoLote" FROM app_comprador;
 -- como app_service (secao 4.2), nao como app_comprador.
 ```
 
+**Achado real (25/11/2026, E4 passo 4.3, `IntencaoCompra.status`)**: a
+premissa de que uma coluna com `@default(...)` pode ficar fora do
+`GRANT INSERT` "porque o Postgres aplica o `DEFAULT` sozinho" é **falsa**
+para o Prisma. Confirmado com `DEBUG=prisma:query`: o Prisma Client
+SEMPRE inclui explicitamente, no `INSERT`, qualquer coluna com
+`@default(...)` no schema — calcula o valor no client (seja uma função
+como `now()` ou um literal de enum) e manda no `VALUES`, nunca delega
+pro `DEFAULT` do banco. Isso vale pra **toda** coluna com `@default` no
+projeto, não só `IntencaoCompra.status` — é por isso que `createdAt`
+(`@default(now())`) já precisava estar no `GRANT` em todas as tabelas
+onde isso foi testado de verdade (Avaliacao, Produto, DisponibilidadeFornecedor
+etc.). `costShare`/`sentimentScore` continuam fora da lista com
+segurança porque são `Float?` **sem** `@default` — only coluna com
+`@default` precisa deste cuidado. Regra prática: toda coluna com
+`@default` que participa de um `GRANT INSERT` por coluna entra na lista,
+mesmo que a intenção seja "ninguém nunca escreve isso explicitamente".
+
 **Camada 2 — Zod no DTO** (`AderirLoteSchema`, seção 2.3): o schema nem
 aceita `costShare` como campo de entrada, então o erro — se alguém tentar
 mandar esse campo — é `VALIDACAO` (400) na borda da API, antes de chegar no
@@ -563,6 +580,12 @@ critério de sucesso do OE2 ("tolerância zero a inconsistência").
 um lote `FECHADO` (já com rateio calculado) ainda é permitido aqui; só não é
 permitido depois de `DESPACHADO`. Se a regra de negócio real do TCC for
 diferente (ex.: não cancelar depois de fechado), a tabela acima muda.
+
+✅ **Resolvido em 26/11/2026** (CLAUDE.md seção 10): `FECHADO` é transição
+irreversível — **não** pode ser cancelado (só `ABERTO` pode, via
+`POST /lotes/:id/cancelar`). A tabela acima (linha `ABERTO ou FECHADO →
+CANCELADO`) precisa ser corrigida para `ABERTO → CANCELADO` quando essa
+transição for implementada (E5).
 
 ### 5.2 Pagamento por `PedidoLote`, estado agregado no `Lote`, `Repasse` por `Lote` (decisão aprovada #8 🔶)
 
@@ -636,6 +659,17 @@ parâmetro de configuração a decidir, não um número que eu deveria inventar
 aqui; (b) o modelo assume que o comprador paga DEPOIS do despacho, não na
 adesão — se a regra de negócio real for "paga na hora de aderir", a máquina
 de estados muda (o `Pagamento` nasceria em `ABERTO`, não em `FECHADO`).
+
+✅ **(b) resolvido em 26/11/2026** (CLAUDE.md seção 10): `Pagamento` nasce
+na **adesão** (`ABERTO`, não `FECHADO`), já em `RETIDO` — pré-pago, não
+`PENDENTE`. O diagrama de estados acima (`[*] --> PENDENTE: Lote
+despachado`) e a tabela 5.1 (`FECHADO → DESPACHADO: ... cria um Pagamento
+(PENDENTE) por PedidoLote`) ficam desatualizados — a implementação real
+(E5) cria `Pagamento` direto em `RETIDO` no momento de `POST
+/lotes/:id/aderir`, sem passar por `PENDENTE`. **(a) continua sem
+decisão** — não se aplica mais do mesmo jeito (não há mais janela
+`PENDENTE` a expirar), mas pode valer para outro gate (ex.: prazo entre
+`ABERTO` e `FECHADO`) — fica para quando a E5 desenhar isso.
 
 ---
 
@@ -1447,7 +1481,18 @@ lado do fornecedor) / E4 (intenção, lado do comprador, + o estado
 `CANDIDATO`) / E5 (o job que as cruza):
 
 ```prisma
-// Proposta -- mostrar e aprovar no inicio da E3, antes da migration.
+// DisponibilidadeFornecedor: rascunho original da proposta abaixo --
+// SUPERADO pela implementacao real na E3 (ver schema.prisma e migrations
+// 20261112132503/20261112150000/20261123160000). Diferencas reais: uma
+// linha por produto x hub (nao m:n com HubLogistico -- hubs diferentes
+// podem ter limites diferentes); @@unique([produtoId,hubId]) trocado por
+// INDICE UNICO PARCIAL (WHERE vigenciaFim IS NULL, historico preservado);
+// consistencia fornecedorId<->produtoId e FK COMPOSTA estrutural (nao so
+// constraint/trigger, a duvida registrada abaixo ja foi resolvida); e,
+// pela decisao de unidades comerciais (23/11/2026), quantidadeMinima/
+// Maxima sao uma CONTAGEM de Produto.unidadeComercial, nao m3 direto --
+// m3 e calculado via produto.volumePorUnidadeM3 quando precisar, nunca
+// armazenado. Mantido abaixo so como registro historico da proposta.
 model DisponibilidadeFornecedor {
   id                String         @id @default(cuid())
   produtoId         String
@@ -1471,6 +1516,10 @@ model DisponibilidadeFornecedor {
 }
 
 // Proposta -- mostrar e aprovar no inicio da E4, antes da migration.
+// quantidade (decisao de unidades comerciais, 23/11/2026): em
+// Produto.unidadeComercial do produto escolhido -- "quero 10 sacos", nao
+// "quero 2 m3" -- mesmo padrao de DisponibilidadeFornecedor.quantidadeMinima/
+// Maxima e do PedidoLote.quantidade ja implementados (ver schema.prisma).
 model IntencaoCompra {
   id            String       @id @default(cuid())
   compradorId   String
@@ -1479,7 +1528,7 @@ model IntencaoCompra {
   produto       Produto      @relation(fields: [produtoId], references: [id])
   hubId         String
   hub           HubLogistico @relation(fields: [hubId], references: [id])
-  quantidade    Float
+  quantidade    Float        // em Produto.unidadeComercial, nao m3/kg
   prazoMaximo   DateTime
   // Sem campo de valor/custo -- D-B e explicito que a intencao nao e
   // compromisso financeiro (isso so existe depois que o lote CANDIDATO

@@ -8,9 +8,10 @@ import { RlsInterceptor } from './common/rls.interceptor';
 import { HttpExceptionFilter } from './common/http-exception.filter';
 import { AuthModule } from './auth/auth.module';
 import { CatalogoModule } from './catalogo/catalogo.module';
+import { LotesModule } from './lotes/lotes.module';
 
 @Module({
-  imports: [PrismaModule, CommonModule, AuthModule, CatalogoModule],
+  imports: [PrismaModule, CommonModule, AuthModule, CatalogoModule, LotesModule],
   controllers: [AppController],
   providers: [
     AppService,

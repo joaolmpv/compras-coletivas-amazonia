@@ -38,6 +38,13 @@
 --  10. app_service NAO consegue UPDATE/DELETE em LogAuditoria (so INSERT).
 --  11. app_definer: dono de fn_breakdown_lote (catalogo) + funcao funciona via app_comprador.
 --  12. app_auth: le Usuario, NAO le PedidoLote nem Pagamento.
+--  19. trg_pedidolote_requer_lote_aberto (E4 4.5): adesao so em lote
+--      ABERTO, rejeitada em qualquer outro estado; fn_breakdown_lote
+--      calcula cost_share proporcional e a soma bate com Lote.totalCost.
+--  20. Pagamento/Repasse (E4 4.6): FORCE RLS nao quebrou o GRANT antigo
+--      de app_service; app_comprador sem GRANT direto em Pagamento (so
+--      via fn_pagamento_comprador, fail-closed); app_fornecedor isolado
+--      por fornecedorId em Repasse; app_admin ve tudo.
 
 BEGIN;
 
@@ -71,23 +78,68 @@ INSERT INTO "Comprador" (id, name, document, email, "createdAt") VALUES
 INSERT INTO "Fornecedor" (id, name, document, "createdAt") VALUES
   ('test_fornecedor_1', 'Fornecedor Teste RLS', 'RLS-TEST-DOC-F', now());
 
-INSERT INTO "Produto" (id, name, "unitPrice", "fornecedorId", "createdAt") VALUES
-  ('test_produto_1', 'Produto Teste RLS', 10.0, 'test_fornecedor_1', now());
+INSERT INTO "Fornecedor" (id, name, document, "createdAt") VALUES
+  ('test_fornecedor_2', 'Fornecedor Teste RLS 2 (errado de proposito)', 'RLS-TEST-DOC-F2', now());
+
+INSERT INTO "Produto" (id, name, "precoPorUnidade", "unidadeComercial", "pesoPorUnidadeKg", "volumePorUnidadeM3", "fornecedorId", "createdAt") VALUES
+  ('test_produto_1', 'Produto Teste RLS', 10.0, 'saco 50kg', 50, 0.04, 'test_fornecedor_1', now()),
+  -- Produto proprio do fornecedor 2 -- caso 14 (isolamento fornecedor A vs B).
+  ('test_produto_2', 'Produto Teste RLS (fornecedor 2)', 20.0, 'saco 50kg', 50, 0.04, 'test_fornecedor_2', now());
 
 INSERT INTO "HubLogistico" (id, name, city, "fixedDispatchCost", "variableCostPerM3", "capacityM3") VALUES
-  ('test_hub_1', 'Hub Teste RLS', 'Manaus - AM', 1800, 95, 40);
+  ('test_hub_1', 'Hub Teste RLS', 'Manaus - AM', 1800, 95, 40),
+  -- Hub extra so pro caso 14c -- evita colidir com o indice unico parcial
+  -- de test_disp_fornecedor_2 (produtoId=test_produto_2, hubId=test_hub_1),
+  -- isolando a causa da rejeicao: so a politica RLS, nao o unique.
+  ('test_hub_2', 'Hub Teste RLS 2', 'Belem - PA', 1500, 80, 30);
 
-INSERT INTO "Lote" (id, "produtoId", "hubId", status, "totalVolumeM3", "createdAt") VALUES
-  ('test_lote_1', 'test_produto_1', 'test_hub_1', 'ABERTO', 0, now()),
-  ('test_lote_2', 'test_produto_1', 'test_hub_1', 'ABERTO', 0, now());
+INSERT INTO "DisponibilidadeFornecedor" (id, "produtoId", "fornecedorId", "hubId", "quantidadeMinima", "quantidadeMaxima", "prazoMaximoEsperaDias", "createdAt") VALUES
+  ('test_disp_fornecedor_2', 'test_produto_2', 'test_fornecedor_2', 'test_hub_1', 1, 10, 5, now());
 
-INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "volumeM3", "costShare") VALUES
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "createdAt") VALUES
+  ('test_lote_1', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 0, now()),
+  ('test_lote_2', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ABERTO', 0, now()),
+  -- Fixtures da Avaliacao verificada (E4, migration 20261112140512): o
+  -- trigger fn_avaliacao_requer_entregue agora roda em QUALQUER insert em
+  -- Avaliacao, inclusive os de postgres abaixo -- triggers nao sao
+  -- bypassados por superuser/BYPASSRLS (so RLS e). Cada Avaliacao desta
+  -- secao precisa de um PedidoLote elegivel (lote ENTREGUE) PROPRIO -- um
+  -- lote distinto por fixture, nao o mesmo reaproveitado, porque
+  -- PedidoLote tem @@unique([loteId, compradorId]) (um comprador so tem
+  -- UM pedido por lote).
+  ('test_lote_entregue_a', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_b', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_c', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_d', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now()),
+  ('test_lote_entregue_e', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'ENTREGUE', 1, now());
+
+INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade", "costShare") VALUES
   ('test_pedido_a', 'test_lote_1', 'test_comprador_a', 5.0, 123.45),
   ('test_pedido_b', 'test_lote_1', 'test_comprador_b', 7.0, 234.56);
 
-INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", rating, "createdAt") VALUES
-  ('test_avaliacao_a', 'test_fornecedor_1', 'test_comprador_a', 5, now()),
-  ('test_avaliacao_b', 'test_fornecedor_1', 'test_comprador_b', 2, now());
+-- trg_pedidolote_requer_lote_aberto (E4 passo 4.5) exige lote ABERTO no
+-- momento do INSERT -- os lotes abaixo ja nascem ENTREGUE (fixture pula
+-- direto pro estado terminal, sem passar pela adesao real em ABERTO).
+-- Desabilitado so pra este bloco, mesmo espirito de INSERT direto com
+-- status=ENTREGUE ja bypassar fn_lote_valida_transicao (que so guarda
+-- UPDATE, nunca INSERT).
+ALTER TABLE "PedidoLote" DISABLE TRIGGER trg_pedidolote_requer_lote_aberto;
+INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade", "costShare") VALUES
+  ('test_pedido_entregue_a', 'test_lote_entregue_a', 'test_comprador_a', 1.0, 10.0),
+  ('test_pedido_entregue_b', 'test_lote_entregue_b', 'test_comprador_b', 1.0, 10.0),
+  ('test_pedido_entregue_c', 'test_lote_entregue_c', 'test_comprador_a', 1.0, 10.0),
+  ('test_pedido_entregue_d', 'test_lote_entregue_d', 'test_comprador_a', 1.0, 10.0),
+  ('test_pedido_entregue_e', 'test_lote_entregue_e', 'test_comprador_a', 1.0, 10.0);
+ALTER TABLE "PedidoLote" ENABLE TRIGGER trg_pedidolote_requer_lote_aberto;
+
+INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating, "createdAt") VALUES
+  ('test_avaliacao_a', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_a', 5, now()),
+  ('test_avaliacao_b', 'test_fornecedor_1', 'test_comprador_b', 'test_pedido_entregue_b', 2, now());
+
+-- Fixtures do caso 17 (IntencaoCompra, E4 passo 4.3).
+INSERT INTO "IntencaoCompra" (id, "compradorId", "produtoId", "hubId", quantidade, "vigenciaFim") VALUES
+  ('test_intencao_a', 'test_comprador_a', 'test_produto_1', 'test_hub_1', 10, now() + interval '7 days'),
+  ('test_intencao_b', 'test_comprador_b', 'test_produto_1', 'test_hub_1', 5, now() + interval '7 days');
 
 -- --- Caso 1: sessao do Comprador A ------------------------------------------
 
@@ -154,7 +206,7 @@ DECLARE
   falhou_como_esperado boolean := false;
 BEGIN
   BEGIN
-    INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "volumeM3", "costShare")
+    INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade", "costShare")
     VALUES ('test_pedido_coluna_bloqueado', 'test_lote_2', 'test_comprador_a', 3.0, 999.99);
   EXCEPTION WHEN insufficient_privilege THEN
     falhou_como_esperado := true;
@@ -165,7 +217,7 @@ $$;
 
 DO $$
 BEGIN
-  INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "volumeM3")
+  INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
   VALUES ('test_pedido_coluna_ok', 'test_lote_2', 'test_comprador_a', 3.0);
   PERFORM pg_temp.registrar('caso 3b: app_comprador insere sem costShare', true);
 END
@@ -176,7 +228,7 @@ DECLARE
   falhou_como_esperado boolean := false;
 BEGIN
   BEGIN
-    UPDATE "PedidoLote" SET "volumeM3" = 999 WHERE id = 'test_pedido_coluna_ok';
+    UPDATE "PedidoLote" SET "quantidade" = 999 WHERE id = 'test_pedido_coluna_ok';
   EXCEPTION WHEN insufficient_privilege THEN
     falhou_como_esperado := true;
   END;
@@ -187,7 +239,13 @@ $$;
 RESET ROLE;
 RESET app.comprador_id;
 
--- --- Caso 4: fn_breakdown_lote (E1, revisado no PR #1) ---------------------
+-- --- Caso 4: fn_breakdown_lote (E1, revisado no PR #1; cost_share agora
+-- calculado ao vivo a partir de Lote.totalCost desde o passo 4.5 -- nao
+-- mais o valor armazenado em PedidoLote.costShare, ver migration
+-- 20261126150000) -------------------------------------------------------
+-- test_pedido_a (quantidade=5) + test_pedido_b (quantidade=7) = 12;
+-- totalCost=120 -> cost_share_a=50, cost_share_b=70.
+UPDATE "Lote" SET "totalCost" = 120 WHERE id = 'test_lote_1';
 
 SET LOCAL ROLE app_comprador;
 DO $$
@@ -225,7 +283,7 @@ BEGIN
   FOR linha IN SELECT * FROM fn_breakdown_lote('test_lote_1') LOOP
     total_linhas := total_linhas + 1;
     IF linha.comprador_id = 'test_comprador_a'
-       AND linha.volume_m3 = 5.0 AND linha.cost_share = 123.45 THEN
+       AND linha.quantidade = 5.0 AND linha.cost_share = 50 THEN
       minha_linha_ok := true;
     END IF;
     IF linha.comprador_id = 'test_comprador_b' THEN
@@ -255,7 +313,7 @@ DECLARE
 BEGIN
   BEGIN
     CREATE TEMP TABLE "PedidoLote" (
-      id text, "loteId" text, "compradorId" text, "volumeM3" float8, "costShare" float8
+      id text, "loteId" text, "compradorId" text, "quantidade" float8, "costShare" float8
     );
     INSERT INTO "PedidoLote" VALUES ('fake', 'test_lote_1', 'ATACANTE', 9999, 9999);
   EXCEPTION WHEN insufficient_privilege THEN
@@ -268,10 +326,10 @@ BEGIN
   ELSE
     FOR linha IN SELECT * FROM fn_breakdown_lote('test_lote_1') LOOP
       total_linhas := total_linhas + 1;
-      IF linha.comprador_id = 'ATACANTE' OR linha.volume_m3 = 9999 THEN
+      IF linha.comprador_id = 'ATACANTE' OR linha.quantidade = 9999 THEN
         vazou_fake := true;
       END IF;
-      IF linha.comprador_id = 'test_comprador_a' AND linha.volume_m3 = 5.0 THEN
+      IF linha.comprador_id = 'test_comprador_a' AND linha.quantidade = 5.0 THEN
         minha_linha_ok := true;
       END IF;
     END LOOP;
@@ -299,8 +357,8 @@ DECLARE
   bloqueado boolean := false;
 BEGIN
   BEGIN
-    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", rating, "sentimentScore")
-    VALUES ('test_avaliacao_sentimento', 'test_fornecedor_1', 'test_comprador_a', 4, 0.9);
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating, "sentimentScore")
+    VALUES ('test_avaliacao_sentimento', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_c', 4, 0.9);
   EXCEPTION WHEN insufficient_privilege THEN
     bloqueado := true;
   END;
@@ -313,8 +371,8 @@ DECLARE
   ok boolean := true;
 BEGIN
   BEGIN
-    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", rating, comment)
-    VALUES ('test_avaliacao_sem_sentimento', 'test_fornecedor_1', 'test_comprador_a', 4, 'Chegou no prazo.');
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating, comment)
+    VALUES ('test_avaliacao_sem_sentimento', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_d', 4, 'Chegou no prazo.');
   EXCEPTION WHEN insufficient_privilege THEN
     ok := false;
   END;
@@ -482,10 +540,19 @@ SET LOCAL app.comprador_id = 'test_comprador_a';
 DO $$
 DECLARE
   total int;
+  v_volume double precision;
 BEGIN
   SELECT count(*) INTO total FROM fn_breakdown_lote('test_lote_1');
   PERFORM pg_temp.registrar('caso 11b: fn_breakdown_lote funciona via app_comprador (dono agora e app_definer)', total = 2,
     format('retornou %s linhas (esperado 2)', total));
+
+  -- caso 11c (23/11/2026, correcao de unidades): volume_m3 = quantidade x
+  -- produto.volumePorUnidadeM3 -- test_pedido_a tem quantidade=5.0,
+  -- test_produto_1 tem volumePorUnidadeM3=0.04 -> esperado 0.2.
+  SELECT volume_m3 INTO v_volume FROM fn_breakdown_lote('test_lote_1')
+    WHERE comprador_id = 'test_comprador_a';
+  PERFORM pg_temp.registrar('caso 11c: fn_breakdown_lote calcula volume_m3 (quantidade x volumePorUnidadeM3)',
+    v_volume = 0.2, format('volume_m3=%s (esperado 0.2)', v_volume));
 END
 $$;
 RESET ROLE;
@@ -531,6 +598,609 @@ END
 $$;
 
 RESET ROLE;
+
+-- --- Caso 13: Avaliacao verificada -- fn_avaliacao_requer_entregue (E4) ----
+-- Fixtures como postgres: lotes CANCELADO com cada motivo, pra testar qual
+-- libera avaliacao (so FORNECEDOR_NAO_DESPACHOU) e qual nao.
+
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "motivoCancelamento", "createdAt") VALUES
+  ('test_lote_cancel_nd', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_NAO_DESPACHOU', now()),
+  ('test_lote_cancel_recusou', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'FORNECEDOR_RECUSOU', now()),
+  ('test_lote_cancel_exp', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANCELADO', 0, 'EXPIRACAO_SEM_CONFIRMACAO', now());
+
+-- Mesmo motivo do bloco de test_pedido_entregue_* acima: estes lotes ja
+-- nascem CANCELADO, nunca passaram por ABERTO de verdade.
+ALTER TABLE "PedidoLote" DISABLE TRIGGER trg_pedidolote_requer_lote_aberto;
+INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade") VALUES
+  ('test_pedido_cancel_nd', 'test_lote_cancel_nd', 'test_comprador_a', 1.0),
+  ('test_pedido_cancel_recusou', 'test_lote_cancel_recusou', 'test_comprador_a', 1.0),
+  ('test_pedido_cancel_exp', 'test_lote_cancel_exp', 'test_comprador_a', 1.0);
+ALTER TABLE "PedidoLote" ENABLE TRIGGER trg_pedidolote_requer_lote_aberto;
+
+SET LOCAL ROLE app_comprador;
+SET LOCAL app.comprador_id = 'test_comprador_a';
+
+DO $$
+DECLARE
+  bloqueado boolean;
+BEGIN
+  -- 13a: lote ainda ABERTO (nunca foi ENTREGUE) -- recusa.
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13a', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_a', 5);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13a: avaliacao antes da entrega (lote ABERTO) recusada', bloqueado);
+
+  -- 13b: pedidoLoteId e de test_comprador_a, mas quem assina a avaliacao e
+  -- test_comprador_b -- recusa (compradorId nao bate com o dono do pedido).
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13b', 'test_fornecedor_1', 'test_comprador_b', 'test_pedido_entregue_a', 5);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13b: avaliacao com pedidoLoteId de outro comprador recusada', bloqueado);
+
+  -- 13c: fornecedorId nao e o dono do produto do lote -- recusa.
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13c', 'test_fornecedor_2', 'test_comprador_a', 'test_pedido_entregue_a', 5);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13c: avaliacao com fornecedorId errado recusada', bloqueado);
+
+  -- 13d: ataque de tabela temporaria -- shadow de PedidoLote/Lote/Produto
+  -- afirmando que test_pedido_a (na VERDADE ligado a test_lote_1, ABERTO)
+  -- pertence a um lote ENTREGUE. Se o trigger nao qualificasse os nomes
+  -- (public."PedidoLote" etc.) e nao tivesse search_path explicito, isso
+  -- enganaria a checagem -- mesma defesa de fn_breakdown_lote (migration
+  -- 20261029183122).
+  CREATE TEMP TABLE "PedidoLote" (id text, "loteId" text, "compradorId" text, "quantidade" float8);
+  INSERT INTO pg_temp."PedidoLote" (id, "loteId", "compradorId", "quantidade")
+    VALUES ('test_pedido_a', 'fake_lote_entregue', 'test_comprador_a', 5);
+
+  CREATE TEMP TABLE "Lote" (id text, status text, "motivoCancelamento" text, "produtoId" text);
+  INSERT INTO pg_temp."Lote" (id, status, "produtoId") VALUES ('fake_lote_entregue', 'ENTREGUE', 'test_produto_1');
+
+  CREATE TEMP TABLE "Produto" (id text, "fornecedorId" text);
+  INSERT INTO pg_temp."Produto" (id, "fornecedorId") VALUES ('test_produto_1', 'test_fornecedor_1');
+
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13d', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_a', 5);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13d: tabela temporaria falsa nao engana o trigger', bloqueado,
+    'test_pedido_a e de test_lote_1 (ABERTO) de verdade -- shadow afirmava ENTREGUE');
+
+  DROP TABLE pg_temp."PedidoLote";
+  DROP TABLE pg_temp."Lote";
+  DROP TABLE pg_temp."Produto";
+
+  -- 13e: tudo certo (lote ENTREGUE, comprador e fornecedor corretos) -- aceita.
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13e', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_e', 5);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13e: avaliacao valida (lote ENTREGUE) aceita', NOT bloqueado);
+
+  -- 13f: mesmo pedidoLoteId de 13e, segunda vez -- recusa (unique).
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13f', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_entregue_e', 1);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13f: avaliacao duplicada (mesmo pedidoLoteId) recusada', bloqueado);
+
+  -- 13g: lote CANCELADO por FORNECEDOR_NAO_DESPACHOU -- aceita (unico
+  -- motivo de cancelamento que libera avaliacao).
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13g', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_cancel_nd', 1);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13g: cancelado por FORNECEDOR_NAO_DESPACHOU aceita', NOT bloqueado);
+
+  -- 13h: lote CANCELADO por FORNECEDOR_RECUSOU -- recusa (recusar e
+  -- direito legitimo do fornecedor, nao libera avaliacao).
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13h', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_cancel_recusou', 1);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13h: cancelado por FORNECEDOR_RECUSOU recusada', bloqueado);
+
+  -- 13i: lote CANCELADO por EXPIRACAO_SEM_CONFIRMACAO -- recusa (demora
+  -- entra no OE4 via "tempo medio de resposta", nao por avaliacao textual).
+  bloqueado := false;
+  BEGIN
+    INSERT INTO "Avaliacao" (id, "fornecedorId", "compradorId", "pedidoLoteId", rating)
+    VALUES ('test_avaliacao_13i', 'test_fornecedor_1', 'test_comprador_a', 'test_pedido_cancel_exp', 1);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 13i: cancelado por EXPIRACAO_SEM_CONFIRMACAO recusada', bloqueado);
+END
+$$;
+
+RESET app.comprador_id;
+RESET ROLE;
+
+-- --- Caso 14: isolamento fornecedor A vs B (app_fornecedor) -----------------
+-- Espelha o caso 1 (comprador A vs B), agora pra Produto/
+-- DisponibilidadeFornecedor via app_fornecedor/app.fornecedor_id.
+-- rls-app-backend.sql ja prova NOINHERIT (fail-closed sem SET ROLE) e que
+-- o bloqueio some depois do SET ROLE -- mas nao prova isolamento ENTRE
+-- dois fornecedores, que e o que falta aqui.
+
+SET LOCAL ROLE app_fornecedor;
+SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+DO $$
+DECLARE
+  ve_disp_f2    boolean;
+  linhas_afetadas int;
+  bloqueado     boolean := false;
+BEGIN
+  -- 14a: SELECT nao traz a disponibilidade do fornecedor 2.
+  SELECT EXISTS(SELECT 1 FROM "DisponibilidadeFornecedor" WHERE id = 'test_disp_fornecedor_2')
+    INTO ve_disp_f2;
+  PERFORM pg_temp.registrar('caso 14a: fornecedor 1 NAO ve a disponibilidade do fornecedor 2', NOT ve_disp_f2);
+
+  -- 14b: UPDATE por id na linha do fornecedor 2 afeta 0 linhas -- RLS
+  -- esconde a linha (nao da erro, design-backend.md 2.4), nao bloqueia
+  -- por privilegio (o GRANT UPDATE existe pra app_fornecedor em geral).
+  UPDATE "DisponibilidadeFornecedor" SET "prazoMaximoEsperaDias" = 999
+    WHERE id = 'test_disp_fornecedor_2';
+  GET DIAGNOSTICS linhas_afetadas = ROW_COUNT;
+  PERFORM pg_temp.registrar('caso 14b: UPDATE na linha do fornecedor 2 afeta 0 linhas (RLS esconde)',
+    linhas_afetadas = 0, format('linhas afetadas=%s', linhas_afetadas));
+
+  -- 14c: INSERT tentando usar fornecedorId do fornecedor 2 (sessao e do
+  -- fornecedor 1) -- rejeitado pelo WITH CHECK de disponibilidade_own.
+  -- produtoId/hubId=test_produto_2/test_hub_2 e uma combinacao NOVA (nao
+  -- colide com o indice unico parcial), pra isolar a causa da rejeicao
+  -- na RLS, nao no unique.
+  BEGIN
+    INSERT INTO "DisponibilidadeFornecedor"
+      (id, "produtoId", "fornecedorId", "hubId", "quantidadeMinima", "quantidadeMaxima", "prazoMaximoEsperaDias")
+    VALUES ('test_disp_forjada', 'test_produto_2', 'test_fornecedor_2', 'test_hub_2', 1, 10, 5);
+  EXCEPTION WHEN insufficient_privilege OR OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 14c: INSERT com fornecedorId de outro fornecedor rejeitado (WITH CHECK)', bloqueado);
+END
+$$;
+
+RESET app.fornecedor_id;
+RESET ROLE;
+
+-- --- Caso 15: limites exatos de privilegio do app_admin (23/11/2026) -------
+-- app_admin nao tem identidade por linha (USING(true) nas duas politicas
+-- -- ve/transiciona qualquer Lote), mas o GRANT por coluna em Lote e a
+-- ausencia TOTAL de GRANT de escrita em PedidoLote sao os limites reais.
+
+SET LOCAL ROLE app_admin;
+
+DO $$
+DECLARE
+  cnt int;
+  bloqueado boolean;
+BEGIN
+  -- 15a: SELECT em Lote funciona (USING(true), sem identidade propria).
+  SELECT count(*) INTO cnt FROM "Lote" WHERE id = 'test_lote_1';
+  PERFORM pg_temp.registrar('caso 15a: app_admin SELECT em Lote funciona', cnt = 1);
+
+  -- 15b: UPDATE nas colunas concedidas (status, motivoCancelamento) funciona.
+  UPDATE "Lote" SET status = 'CANCELADO', "motivoCancelamento" = 'ADMIN_OVERRIDE'
+    WHERE id = 'test_lote_1';
+  SELECT count(*) INTO cnt FROM "Lote"
+    WHERE id = 'test_lote_1' AND status = 'CANCELADO' AND "motivoCancelamento" = 'ADMIN_OVERRIDE';
+  PERFORM pg_temp.registrar('caso 15b: app_admin UPDATE status/motivoCancelamento em Lote funciona', cnt = 1);
+
+  -- 15c: UPDATE numa coluna NAO concedida (totalCost) falha -- GRANT UPDATE
+  -- de Lote pra app_admin e so ("status", "motivoCancelamento").
+  bloqueado := false;
+  BEGIN
+    UPDATE "Lote" SET "totalCost" = 999.99 WHERE id = 'test_lote_1';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 15c: app_admin UPDATE em totalCost (coluna nao concedida) bloqueado', bloqueado);
+
+  -- 15d: SELECT em PedidoLote funciona.
+  SELECT count(*) INTO cnt FROM "PedidoLote" WHERE id = 'test_pedido_a';
+  PERFORM pg_temp.registrar('caso 15d: app_admin SELECT em PedidoLote funciona', cnt = 1);
+
+  -- 15e: UPDATE em PedidoLote falha -- nenhum GRANT de escrita concedido.
+  bloqueado := false;
+  BEGIN
+    UPDATE "PedidoLote" SET quantidade = 999 WHERE id = 'test_pedido_a';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 15e: app_admin UPDATE em PedidoLote bloqueado (sem GRANT de escrita)', bloqueado);
+END
+$$;
+
+RESET ROLE;
+
+-- --- Caso 16: RLS em HubLogistico (23/11/2026, proposta 3/3) ---------------
+-- Catalogo publico pros tres roles de negocio; qualquer outro role
+-- (app_auth, que nunca precisou ler HubLogistico) fica de fora por FORCE
+-- RLS + ausencia de GRANT/politica -- fail-closed, nao fail-open.
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SELECT count(*) INTO cnt FROM "HubLogistico" WHERE id = 'test_hub_1';
+  PERFORM pg_temp.registrar('caso 16a: app_comprador le HubLogistico', cnt = 1);
+  RESET ROLE;
+
+  SET LOCAL ROLE app_fornecedor;
+  SELECT count(*) INTO cnt FROM "HubLogistico" WHERE id = 'test_hub_1';
+  PERFORM pg_temp.registrar('caso 16b: app_fornecedor le HubLogistico', cnt = 1);
+  RESET ROLE;
+
+  SET LOCAL ROLE app_service;
+  SELECT count(*) INTO cnt FROM "HubLogistico" WHERE id = 'test_hub_1';
+  PERFORM pg_temp.registrar('caso 16c: app_service le HubLogistico', cnt = 1);
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  SET LOCAL ROLE app_auth;
+  BEGIN
+    PERFORM 1 FROM "HubLogistico" LIMIT 1;
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 16d: app_auth NAO le HubLogistico (sem GRANT, nunca precisou)', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 17: IntencaoCompra (E4 passo 4.3) ---------------------------------
+-- Mesmo padrao do caso 1 (comprador A vs B) + app_service le todas
+-- (preparado pro job de casamento da E5, ainda nao implementado).
+
+DO $$
+DECLARE
+  cnt_a int;
+  ve_b  boolean;
+  cnt_service int;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  SELECT count(*) INTO cnt_a FROM "IntencaoCompra" WHERE id = 'test_intencao_a';
+  SELECT EXISTS(SELECT 1 FROM "IntencaoCompra" WHERE id = 'test_intencao_b') INTO ve_b;
+  PERFORM pg_temp.registrar('caso 17a: comprador A ve a propria intencao e NAO a de B',
+    cnt_a = 1 AND NOT ve_b, format('cnt_a=%s ve_b=%s', cnt_a, ve_b));
+
+  RESET app.comprador_id;
+  RESET ROLE;
+
+  SET LOCAL ROLE app_service;
+  SELECT count(*) INTO cnt_service FROM "IntencaoCompra" WHERE id IN ('test_intencao_a', 'test_intencao_b');
+  PERFORM pg_temp.registrar('caso 17b: app_service le as intencoes de ambos os compradores',
+    cnt_service = 2, format('cnt_service=%s', cnt_service));
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  -- 17c: comprador A nao consegue INSERIR uma intencao em nome de B
+  -- (WITH CHECK de intencaocompra_own_insert).
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+  BEGIN
+    INSERT INTO "IntencaoCompra" (id, "compradorId", "produtoId", "hubId", quantidade, "vigenciaFim")
+    VALUES ('test_intencao_forjada', 'test_comprador_b', 'test_produto_1', 'test_hub_1', 1, now() + interval '7 days');
+  EXCEPTION WHEN insufficient_privilege OR OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 17c: comprador A nao insere intencao em nome de B (WITH CHECK)', bloqueado);
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 18: Lote CANDIDATO -- confirmacao/recusa do fornecedor (E4 4.4) ---
+-- Fixtures como postgres: um lote CANDIDATO por fornecedor (1 e 2), pra
+-- testar isolamento + confirmar/recusar + o trigger de transicao.
+
+INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "totalQuantidade", "createdAt") VALUES
+  ('test_lote_candidato_f1', 'test_produto_1', 'test_fornecedor_1', 'test_hub_1', 'CANDIDATO', 0, now()),
+  ('test_lote_candidato_f2', 'test_produto_2', 'test_fornecedor_2', 'test_hub_1', 'CANDIDATO', 0, now());
+
+DO $$
+DECLARE
+  cnt int;
+  ve_f2 boolean;
+BEGIN
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+  SELECT count(*) INTO cnt FROM "Lote" WHERE id = 'test_lote_candidato_f1';
+  SELECT EXISTS(SELECT 1 FROM "Lote" WHERE id = 'test_lote_candidato_f2') INTO ve_f2;
+  PERFORM pg_temp.registrar('caso 18a: fornecedor 1 ve o proprio lote CANDIDATO e NAO o do fornecedor 2',
+    cnt = 1 AND NOT ve_f2, format('cnt=%s ve_f2=%s', cnt, ve_f2));
+
+  -- 18b: confirmar (CANDIDATO -> ABERTO) no proprio lote funciona.
+  UPDATE "Lote" SET status = 'ABERTO' WHERE id = 'test_lote_candidato_f1';
+  SELECT count(*) INTO cnt FROM "Lote" WHERE id = 'test_lote_candidato_f1' AND status = 'ABERTO';
+  PERFORM pg_temp.registrar('caso 18b: fornecedor 1 confirma o proprio lote (CANDIDATO -> ABERTO)', cnt = 1);
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  linhas_afetadas int;
+  bloqueado boolean := false;
+BEGIN
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+  -- 18c: fornecedor 1 tenta recusar o lote do fornecedor 2 -- RLS esconde
+  -- a linha, UPDATE afeta 0 linhas (nao erro).
+  UPDATE "Lote" SET status = 'CANCELADO', "motivoCancelamento" = 'FORNECEDOR_RECUSOU'
+    WHERE id = 'test_lote_candidato_f2';
+  GET DIAGNOSTICS linhas_afetadas = ROW_COUNT;
+  PERFORM pg_temp.registrar('caso 18c: fornecedor 1 NAO consegue recusar lote do fornecedor 2 (RLS, 0 linhas)',
+    linhas_afetadas = 0, format('linhas afetadas=%s', linhas_afetadas));
+
+  -- 18d: trigger rejeita transicao invalida -- lote ja esta ABERTO
+  -- (confirmado em 18b); ABERTO -> ENTREGUE direto nunca foi permitido
+  -- (FECHADO/DESPACHADO/ENTREGUE ainda nao tem via de chegar la nesta
+  -- etapa). GRANT/RLS deixam passar (mesmo fornecedor, coluna certa) --
+  -- quem rejeita aqui e o trigger fn_lote_valida_transicao.
+  BEGIN
+    UPDATE "Lote" SET status = 'ENTREGUE' WHERE id = 'test_lote_candidato_f1';
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 18d: trigger rejeita transicao invalida (ABERTO -> ENTREGUE direto)', bloqueado);
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  -- 18e: recusar (CANDIDATO -> CANCELADO, FORNECEDOR_RECUSOU) no proprio
+  -- lote CANDIDATO do fornecedor 2 funciona.
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_2';
+
+  UPDATE "Lote" SET status = 'CANCELADO', "motivoCancelamento" = 'FORNECEDOR_RECUSOU'
+    WHERE id = 'test_lote_candidato_f2';
+  SELECT count(*) INTO cnt FROM "Lote"
+    WHERE id = 'test_lote_candidato_f2' AND status = 'CANCELADO' AND "motivoCancelamento" = 'FORNECEDOR_RECUSOU';
+  PERFORM pg_temp.registrar('caso 18e: fornecedor 2 recusa o proprio lote CANDIDATO (CANCELADO, FORNECEDOR_RECUSOU)', cnt = 1);
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 19: adesao (PedidoLote) so em lote ABERTO + rateio (E4 4.5) ------
+-- Reusa test_lote_candidato_f1 (ABERTO desde o caso 18b) e
+-- test_lote_candidato_f2 (CANCELADO desde o caso 18e).
+
+UPDATE "Lote" SET "totalCost" = 90 WHERE id = 'test_lote_candidato_f1';
+
+DO $$
+DECLARE
+  falhou boolean := false;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
+  VALUES ('test_pedido_adesao_a', 'test_lote_candidato_f1', 'test_comprador_a', 20.0);
+  PERFORM pg_temp.registrar('caso 19a: comprador adere a lote ABERTO', true);
+
+  BEGIN
+    INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
+    VALUES ('test_pedido_adesao_bloqueado', 'test_lote_candidato_f2', 'test_comprador_a', 5.0);
+  EXCEPTION WHEN OTHERS THEN
+    falhou := true;
+  END;
+  PERFORM pg_temp.registrar('caso 19b: trigger rejeita adesao em lote que nao esta ABERTO (CANCELADO)', falhou);
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_b';
+  INSERT INTO "PedidoLote" (id, "loteId", "compradorId", "quantidade")
+  VALUES ('test_pedido_adesao_b', 'test_lote_candidato_f1', 'test_comprador_b', 10.0);
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  linha    record;
+  minha_ok boolean := false;
+  outro_ok boolean := false;
+  soma     numeric := 0;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  FOR linha IN SELECT * FROM fn_breakdown_lote('test_lote_candidato_f1') LOOP
+    soma := soma + linha.cost_share;
+    IF linha.comprador_id = 'test_comprador_a' AND linha.cost_share = 60 THEN
+      minha_ok := true;
+    END IF;
+    IF linha.comprador_id IS NULL AND linha.cost_share = 30 THEN
+      outro_ok := true;
+    END IF;
+  END LOOP;
+
+  PERFORM pg_temp.registrar(
+    'caso 19c: fn_breakdown_lote calcula cost_share proporcional (60/30) e soma = totalCost',
+    minha_ok AND outro_ok AND soma = 90,
+    format('soma=%s', soma)
+  );
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 20: Pagamento/Repasse -- RLS + leitura (E4 4.6) -----------------
+-- Fixtures como postgres: Pagamento de test_pedido_a/b (ja existentes,
+-- test_lote_1), Repasse de test_fornecedor_1 (test_lote_1) e
+-- test_fornecedor_2 (test_lote_candidato_f2, so pra isolamento).
+
+INSERT INTO "Pagamento" (id, "pedidoLoteId", status, valor, "updatedAt") VALUES
+  ('test_pagamento_a', 'test_pedido_a', 'RETIDO', 50.00, now()),
+  ('test_pagamento_b', 'test_pedido_b', 'RETIDO', 70.00, now());
+
+INSERT INTO "Repasse" (id, "loteId", "fornecedorId", "valorTotal", "createdAt") VALUES
+  ('test_repasse_1', 'test_lote_1', 'test_fornecedor_1', 120.00, now()),
+  ('test_repasse_2', 'test_lote_candidato_f2', 'test_fornecedor_2', 999.00, now());
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_service;
+  SELECT count(*) INTO cnt FROM "Pagamento" WHERE id IN ('test_pagamento_a', 'test_pagamento_b');
+  PERFORM pg_temp.registrar(
+    'caso 20a: app_service ve Pagamento depois do FORCE RLS (grant antigo nao quebrou)',
+    cnt = 2, format('cnt=%s', cnt)
+  );
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  tem_grant boolean;
+BEGIN
+  SELECT has_table_privilege('app_comprador', '"Pagamento"', 'SELECT') INTO tem_grant;
+  PERFORM pg_temp.registrar(
+    'caso 20b: app_comprador sem GRANT direto em Pagamento (acesso so via fn_pagamento_comprador)',
+    NOT tem_grant
+  );
+END
+$$;
+
+DO $$
+DECLARE
+  linha record;
+  achou boolean := false;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+
+  FOR linha IN SELECT * FROM fn_pagamento_comprador('test_lote_1') LOOP
+    IF linha.valor = 50.00 AND linha.status = 'RETIDO' THEN
+      achou := true;
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.registrar('caso 20c: fn_pagamento_comprador devolve o proprio Pagamento', achou);
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  total int;
+BEGIN
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_c';
+
+  SELECT count(*) INTO total FROM fn_pagamento_comprador('test_lote_1');
+  PERFORM pg_temp.registrar(
+    'caso 20d: fn_pagamento_comprador fail-closed pra quem nao participa do lote',
+    total = 0, format('total=%s', total)
+  );
+
+  RESET app.comprador_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  ve_proprio boolean;
+  ve_outro   boolean;
+BEGIN
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+
+  SELECT EXISTS(SELECT 1 FROM "Repasse" WHERE id = 'test_repasse_1') INTO ve_proprio;
+  SELECT EXISTS(SELECT 1 FROM "Repasse" WHERE id = 'test_repasse_2') INTO ve_outro;
+  PERFORM pg_temp.registrar(
+    'caso 20e: app_fornecedor so ve o proprio Repasse (nao o do fornecedor 2)',
+    ve_proprio AND NOT ve_outro, format('ve_proprio=%s ve_outro=%s', ve_proprio, ve_outro)
+  );
+
+  RESET app.fornecedor_id;
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  cnt_pagamento int;
+  cnt_repasse   int;
+BEGIN
+  SET LOCAL ROLE app_admin;
+  SELECT count(*) INTO cnt_pagamento FROM "Pagamento" WHERE id IN ('test_pagamento_a', 'test_pagamento_b');
+  SELECT count(*) INTO cnt_repasse FROM "Repasse" WHERE id IN ('test_repasse_1', 'test_repasse_2');
+  PERFORM pg_temp.registrar(
+    'caso 20f: app_admin ve todos os Pagamento e Repasse (sem restricao)',
+    cnt_pagamento = 2 AND cnt_repasse = 2,
+    format('cnt_pagamento=%s cnt_repasse=%s', cnt_pagamento, cnt_repasse)
+  );
+  RESET ROLE;
+END
+$$;
 
 -- --- Relatorio final e verificacao ------------------------------------------
 

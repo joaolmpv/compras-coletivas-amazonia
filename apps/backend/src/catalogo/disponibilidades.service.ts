@@ -81,15 +81,6 @@ export class DisponibilidadesService {
     }
   }
 
-  async remover(id: string): Promise<void> {
-    const tx = this.dbContext.getTx();
-    try {
-      await tx.disponibilidadeFornecedor.delete({ where: { id } });
-    } catch (err) {
-      throw this.mapErro(err);
-    }
-  }
-
   private mapErro(err: unknown): AppException {
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       if (err.code === 'P2025') {

@@ -109,7 +109,7 @@ describe('CatalogoModule (e2e)', () => {
     it('POST /produtos sem token -> 401 NAO_AUTENTICADO', async () => {
       const resposta = await request(app.getHttpServer())
         .post('/produtos')
-        .send({ name: 'x', unitPrice: 1 })
+        .send({ name: 'x', precoPorUnidade: 1, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(401);
       expect(resposta.body.error.code).toBe('NAO_AUTENTICADO');
     });
@@ -119,7 +119,7 @@ describe('CatalogoModule (e2e)', () => {
       const resposta = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${comprador.accessToken}`)
-        .send({ name: 'Produto ilegitimo', unitPrice: 10 })
+        .send({ name: 'Produto ilegitimo', precoPorUnidade: 10, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(403);
       expect(resposta.body.error.code).toBe('SEM_PERMISSAO');
     });
@@ -130,7 +130,7 @@ describe('CatalogoModule (e2e)', () => {
       const criado = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .send({ name: 'Caixa de parafusos', description: '100 unidades', unitPrice: 25.5 })
+        .send({ name: 'Caixa de parafusos', description: '100 unidades', precoPorUnidade: 25.5, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
       expect(criado.body.fornecedorId).toBe(fornecedor.fornecedorId);
@@ -148,12 +148,12 @@ describe('CatalogoModule (e2e)', () => {
       await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedorB.accessToken}`)
-        .send({ name: 'Produto B', unitPrice: 5 })
+        .send({ name: 'Produto B', precoPorUnidade: 5, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
       await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedorC.accessToken}`)
-        .send({ name: 'Produto C', unitPrice: 5 })
+        .send({ name: 'Produto C', precoPorUnidade: 5, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
       const resposta = await request(app.getHttpServer())
@@ -171,7 +171,7 @@ describe('CatalogoModule (e2e)', () => {
       const criado = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .send({ name: 'Nome antigo', unitPrice: 10 })
+        .send({ name: 'Nome antigo', precoPorUnidade: 10, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
       const atualizado = await request(app.getHttpServer())
@@ -190,7 +190,7 @@ describe('CatalogoModule (e2e)', () => {
       const criado = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${dono.accessToken}`)
-        .send({ name: 'Produto do dono', unitPrice: 10 })
+        .send({ name: 'Produto do dono', precoPorUnidade: 10, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
       const resposta = await request(app.getHttpServer())
@@ -207,7 +207,7 @@ describe('CatalogoModule (e2e)', () => {
       const criado = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .send({ name: 'Produto descartavel', unitPrice: 1 })
+        .send({ name: 'Produto descartavel', precoPorUnidade: 1, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
       await request(app.getHttpServer())
@@ -226,10 +226,12 @@ describe('CatalogoModule (e2e)', () => {
       const criado = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .send({ name: 'Produto com lote', unitPrice: 1 })
+        .send({ name: 'Produto com lote', precoPorUnidade: 1, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
 
-      await admin.lote.create({ data: { produtoId: criado.body.id, hubId } });
+      await admin.lote.create({
+        data: { produtoId: criado.body.id, fornecedorId: fornecedor.fornecedorId, hubId },
+      });
 
       const resposta = await request(app.getHttpServer())
         .delete(`/produtos/${criado.body.id}`)
@@ -238,12 +240,12 @@ describe('CatalogoModule (e2e)', () => {
       expect(resposta.body.error.code).toBe('RECURSO_EM_USO');
     });
 
-    it('payload invalido (unitPrice negativo) -> 400 VALIDACAO', async () => {
+    it('payload invalido (precoPorUnidade negativo) -> 400 VALIDACAO', async () => {
       const fornecedor = await cadastrarFornecedorEFazerLogin('h');
       const resposta = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .send({ name: 'Produto invalido', unitPrice: -5 })
+        .send({ name: 'Produto invalido', precoPorUnidade: -5, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(400);
       expect(resposta.body.error.code).toBe('VALIDACAO');
     });
@@ -308,7 +310,7 @@ describe('CatalogoModule (e2e)', () => {
       const resposta = await request(app.getHttpServer())
         .post('/produtos')
         .set('Authorization', `Bearer ${token}`)
-        .send({ name: nome, unitPrice: 10 })
+        .send({ name: nome, precoPorUnidade: 10, unidadeComercial: 'saco 50kg', pesoPorUnidadeKg: 50, volumePorUnidadeM3: 0.04 })
         .expect(201);
       return resposta.body.id as string;
     }
@@ -497,7 +499,7 @@ describe('CatalogoModule (e2e)', () => {
       expect(resposta.body.error.code).toBe('VALIDACAO');
     });
 
-    it('fornecedor remove a propria disponibilidade -- 204, e some do GET', async () => {
+    it('nao existe DELETE -- "remover" e encerrar a vigencia (PATCH vigenciaFim), historico preservado', async () => {
       const fornecedor = await cadastrarFornecedorEFazerLogin('disp-k');
       const produtoId = await criarProduto(fornecedor.accessToken, 'Produto K');
       const criada = await request(app.getHttpServer())
@@ -506,16 +508,36 @@ describe('CatalogoModule (e2e)', () => {
         .send({ produtoId, hubId, quantidadeMinima: 1, quantidadeMaxima: 10, prazoMaximoEsperaDias: 5 })
         .expect(201);
 
-      await request(app.getHttpServer())
-        .delete(`/disponibilidades/${criada.body.id}`)
+      // Enquanto esta vigente (vigenciaFim null), uma SEGUNDA declaracao
+      // pro mesmo produto+hub colide no indice unico parcial.
+      const colisao = await request(app.getHttpServer())
+        .post('/disponibilidades')
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .expect(204);
+        .send({ produtoId, hubId, quantidadeMinima: 2, quantidadeMaxima: 20, prazoMaximoEsperaDias: 5 })
+        .expect(409);
+      expect(colisao.body.error.code).toBe('DISPONIBILIDADE_JA_EXISTE');
 
-      const resposta = await request(app.getHttpServer())
+      // Encerra a vigencia -- a linha continua existindo (historico), so
+      // some de "vigente".
+      await request(app.getHttpServer())
+        .patch(`/disponibilidades/${criada.body.id}`)
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({ vigenciaFim: new Date().toISOString() })
+        .expect(200);
+
+      const aindaExiste = await request(app.getHttpServer())
         .get(`/disponibilidades/${criada.body.id}`)
         .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .expect(404);
-      expect(resposta.body.error.code).toBe('RECURSO_NAO_ENCONTRADO');
+        .expect(200);
+      expect(aindaExiste.body.vigenciaFim).not.toBeNull();
+
+      // Com a anterior encerrada, uma nova pro mesmo produto+hub agora
+      // cabe no indice unico parcial (WHERE vigenciaFim IS NULL).
+      await request(app.getHttpServer())
+        .post('/disponibilidades')
+        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+        .send({ produtoId, hubId, quantidadeMinima: 2, quantidadeMaxima: 20, prazoMaximoEsperaDias: 5 })
+        .expect(201);
     });
   });
 });

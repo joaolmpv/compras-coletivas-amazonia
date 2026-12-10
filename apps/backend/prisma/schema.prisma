@@ -27,11 +27,35 @@ enum PapelUsuario {
 }
 
 enum StatusLote {
+  CANDIDATO // E4 passo 4.4 -- criado pelo job de casamento (E5, ainda nao implementado)
   ABERTO
   FECHADO
   DESPACHADO
   ENTREGUE
   CANCELADO
+}
+
+// Minimo necessario agora pra desbloquear a decisao de Avaliacao
+// verificada (E4) -- a maquina de estados completa (CANDIDATO, transicoes,
+// quem pode cancelar por qual motivo) e desenhada depois, no proprio
+// escopo "maquina de estados" da E4; este enum pode crescer ou ser
+// ajustado quando isso acontecer, nunca editando a migration ja aplicada
+// (ESTA, porem, nunca foi aplicada -- corrigida no lugar apos revisao).
+//
+// So FORNECEDOR_NAO_DESPACHOU libera avaliacao
+// (fn_avaliacao_requer_entregue). FORNECEDOR_RECUSOU e
+// EXPIRACAO_SEM_CONFIRMACAO acontecem com o lote CANDIDATO, antes de
+// existir PedidoLote -- recusar e um direito legitimo do fornecedor, e a
+// demora em responder entra no OE4 pela metrica "tempo medio de
+// resposta", nao por avaliacao textual. DEMANDA_INSUFICIENTE e o caso do
+// lote ABERTO que nao atinge o minimo do fornecedor no prazo -- tambem
+// nao e falha do fornecedor, tambem nao libera.
+enum MotivoCancelamento {
+  FORNECEDOR_RECUSOU
+  FORNECEDOR_NAO_DESPACHOU
+  EXPIRACAO_SEM_CONFIRMACAO
+  DEMANDA_INSUFICIENTE
+  ADMIN_OVERRIDE
 }
 
 enum StatusPagamento {
@@ -83,40 +107,74 @@ model SessaoRefreshToken {
 }
 
 model Comprador {
-  id          String       @id @default(cuid())
-  name        String
-  document    String       @unique // CNPJ
-  email       String       @unique
-  createdAt   DateTime     @default(now())
-  usuario     Usuario?
-  pedidosLote PedidoLote[]
-  avaliacoes  Avaliacao[]
+  id              String           @id @default(cuid())
+  name            String
+  document        String           @unique // CNPJ
+  email           String           @unique
+  createdAt       DateTime         @default(now())
+  usuario         Usuario?
+  pedidosLote     PedidoLote[]
+  avaliacoes      Avaliacao[]
+  intencoesCompra IntencaoCompra[] // D-B / E4 passo 4.3
 }
 
 model Fornecedor {
-  id                 String                      @id @default(cuid())
-  name               String
-  document           String                      @unique // CNPJ
+  id               String                      @id @default(cuid())
+  name             String
+  document         String                      @unique // CNPJ
   // Calculado pelo modulo de analise de sentimento (OE4) a partir das avaliacoes.
-  reputationScore    Float?
-  usuario            Usuario?
-  produtos           Produto[]
-  avaliacoes         Avaliacao[]
-  repasses           Repasse[]
-  disponibilidades   DisponibilidadeFornecedor[] // D-B (E3)
-  createdAt          DateTime                    @default(now())
+  reputationScore  Float?
+  usuario          Usuario?
+  produtos         Produto[]
+  avaliacoes       Avaliacao[]
+  repasses         Repasse[]
+  disponibilidades DisponibilidadeFornecedor[] // D-B (E3)
+  createdAt        DateTime                    @default(now())
 }
 
 model Produto {
-  id               String                      @id @default(cuid())
-  name             String
-  description      String?
-  unitPrice        Float
-  fornecedorId     String
-  fornecedor       Fornecedor                  @relation(fields: [fornecedorId], references: [id])
-  lotes            Lote[]
-  disponibilidades DisponibilidadeFornecedor[] // D-B (E3)
-  createdAt        DateTime                    @default(now())
+  id                            String                      @id @default(cuid())
+  name                          String
+  description                   String?
+  // Preco por unidadeComercial (ex: preco do "saco 50kg", nao do kg).
+  precoPorUnidade               Float
+  // Unidades comerciais (decisao 23/11/2026): fornecedor e comprador
+  // sempre expressam quantidade em unidadeComercial -- nunca direto em
+  // m3/kg. O sistema converte nos dois pontos que precisam de unidade
+  // fisica: rateio (m3, via volumePorUnidadeM3 -- ver DisponibilidadeFornecedor.
+  // quantidadeMinima/Maxima e PedidoLote.quantidade) e custo de frete do
+  // otimizador (kg, via pesoPorUnidadeKg -- peso cubado = max(pesoReal,
+  // volumeM3 x fator_cubagem), calculo que fica no microsservico, nao aqui).
+  unidadeComercial              String // ex: "saco 50kg"
+  pesoPorUnidadeKg              Float // CHECK > 0 na migration
+  volumePorUnidadeM3            Float // CHECK > 0 na migration
+  fornecedorId                  String
+  fornecedor                    Fornecedor                  @relation(fields: [fornecedorId], references: [id])
+  lotes                         Lote[]                      @relation("lote_produto")
+  // Mesmo padrao de disponibilidadesPorFornecedor -- so representa a FK
+  // composta de Lote, nunca navegada pela aplicacao.
+  lotesPorFornecedor            Lote[]                      @relation("lote_produto_fornecedor")
+  intencoesCompra               IntencaoCompra[] // D-B / E4 passo 4.3
+  // D-B (E3). Dois lados pro MESMO par de modelos -- a relacao simples
+  // (so produtoId) e a relacao composta (produtoId+fornecedorId, pra
+  // travar fornecedorId contra o dono real do produto) tem que ter nomes
+  // diferentes, senao o Prisma nao sabe qual @relation() do outro lado
+  // casa com qual. "PorFornecedor" nunca e usado de verdade pela
+  // aplicacao (nenhum service navega por ele) -- existe so pra
+  // representar a FK composta no schema.prisma, ver nota na migration
+  // 20261112150000 (prisma migrate diff reportava essa FK como
+  // divergencia antes desta correcao, ja que so existia como SQL puro).
+  disponibilidades              DisponibilidadeFornecedor[] @relation("disponibilidade_produto")
+  disponibilidadesPorFornecedor DisponibilidadeFornecedor[] @relation("disponibilidade_produto_fornecedor")
+  createdAt                     DateTime                    @default(now())
+
+  // Unique redundante com "id" de proposito: e o QUE a FK composta de
+  // DisponibilidadeFornecedor(produtoId, fornecedorId) referencia, pra
+  // travar no banco que o fornecedorId denormalizado la sempre bate com
+  // o fornecedor REAL do produto -- antes disso so a aplicacao garantia.
+  // map: nome exato ja criado na migration 20261112150000 -- sem isso o
+  // Prisma tentaria dropar e recriar o constraint com o nome default dele.
+  @@unique([id, fornecedorId], map: "Produto_id_fornecedorId_key")
 }
 
 model HubLogistico {
@@ -128,6 +186,7 @@ model HubLogistico {
   capacityM3        Float
   lotes             Lote[]
   disponibilidades  DisponibilidadeFornecedor[] // D-B (E3)
+  intencoesCompra   IntencaoCompra[] // D-B / E4 passo 4.3
 }
 
 // D-B (decisao 12/11/2026, design-backend.md 13.2): o fornecedor declara,
@@ -137,42 +196,101 @@ model HubLogistico {
 // podem ter limites diferentes, ex. hub mais distante aceita volume
 // minimo menor). fornecedorId e denormalizado de produto.fornecedorId de
 // proposito -- RLS compara coluna direta contra app.fornecedor_id, nunca
-// um subselect em Produto (mesmo padrao de produto_update_fornecedor);
-// quem garante a consistencia e a camada de aplicacao (o service so
-// aceita produtoId que pertence ao proprio fornecedor autenticado), nao
-// um trigger -- mesmo espirito de ProdutosService.criar (fornecedorId
-// sempre vem do JWT, nunca do payload).
+// um subselect em Produto (mesmo padrao de produto_update_fornecedor).
+// Consistencia fornecedorId<->produtoId e ESTRUTURAL (FK composta
+// DisponibilidadeFornecedor_produto_fornecedor_fkey, abaixo), nao so
+// aplicacao -- a checagem em DisponibilidadesService.criar continua
+// existindo como defesa em profundidade (da um 403 SEM_PERMISSAO cedo,
+// em vez de deixar a violacao de FK chegar como erro generico).
 model DisponibilidadeFornecedor {
   id                    String       @id @default(cuid())
   produtoId             String
-  produto               Produto      @relation(fields: [produtoId], references: [id])
+  produto               Produto      @relation("disponibilidade_produto", fields: [produtoId], references: [id])
+  // Relacao SO pra representar a FK composta no banco (ver nota em
+  // Produto.disponibilidadesPorFornecedor) -- nunca navegada pela
+  // aplicacao, o campo "produto" acima e que e usado de verdade.
+  produtoFornecedor     Produto      @relation("disponibilidade_produto_fornecedor", fields: [produtoId, fornecedorId], references: [id, fornecedorId], map: "DisponibilidadeFornecedor_produto_fornecedor_fkey")
   fornecedorId          String
   fornecedor            Fornecedor   @relation(fields: [fornecedorId], references: [id])
   hubId                 String
   hub                   HubLogistico @relation(fields: [hubId], references: [id])
+  // Decisao 23/11/2026 (unidades comerciais): quantidade declarada em
+  // unidadeComercial do PRODUTO (Produto.unidadeComercial), nao em m3 --
+  // sufixo M3 (nome anterior, migration 20261112150000) virou errado
+  // quando o fornecedor passou a declarar quantidade em unidades
+  // comerciais ("20 sacos"), nao em m3 direto. m3 e CALCULADO (quantidade
+  // x produto.volumePorUnidadeM3) sempre no momento do uso, nunca
+  // armazenado aqui -- evita ficar desatualizado se volumePorUnidadeM3 do
+  // produto mudar depois.
   quantidadeMinima      Float // minimo de despacho -- CHECK <= quantidadeMaxima na migration
   quantidadeMaxima      Float // maximo disponivel
   prazoMaximoEsperaDias Int
   vigenciaInicio        DateTime     @default(now())
+  // NULL = vigente agora. A unicidade "uma vigente por produto x hub" e
+  // um INDICE PARCIAL (WHERE "vigenciaFim" IS NULL), nao expressavel no
+  // schema do Prisma -- vive so no SQL da migration. @@unique() comum
+  // aqui impediria reabrir uma disponibilidade apos encerrar a anterior
+  // (historico preservado), que e o objetivo.
   vigenciaFim           DateTime?
   createdAt             DateTime     @default(now())
 
-  @@unique([produtoId, hubId])
+  @@index([produtoId, hubId])
+}
+
+enum StatusIntencaoCompra {
+  ATIVA
+  EXPIRADA // vigenciaFim passou sem casar -- quem marca isso ainda nao existe (job futuro, E5 ou dedicado)
+  CASADA // job de casamento (E5) encontrou DisponibilidadeFornecedor compativel
+}
+
+// D-B / E4 passo 4.3: comprador registra intencao de compra, sem
+// compromisso financeiro (so existe de verdade quando um Lote CANDIDATO
+// confirmado vira ABERTO e o comprador adere via PedidoLote). Sem
+// @@unique -- um comprador pode ter varias intencoes, inclusive repetidas
+// pro mesmo produto+hub (quantidades diferentes, por exemplo).
+model IntencaoCompra {
+  id          String               @id @default(cuid())
+  compradorId String
+  comprador   Comprador            @relation(fields: [compradorId], references: [id])
+  produtoId   String
+  produto     Produto              @relation(fields: [produtoId], references: [id])
+  hubId       String
+  hub         HubLogistico         @relation(fields: [hubId], references: [id])
+  // Em Produto.unidadeComercial, nao m3/kg -- mesmo padrao de
+  // DisponibilidadeFornecedor.quantidadeMinima/Maxima e PedidoLote.quantidade.
+  quantidade  Float // CHECK > 0 na migration
+  vigenciaFim DateTime
+  status      StatusIntencaoCompra @default(ATIVA)
+  createdAt   DateTime             @default(now())
 }
 
 model Lote {
-  id            String       @id @default(cuid())
-  produtoId     String
-  produto       Produto      @relation(fields: [produtoId], references: [id])
-  hubId         String
-  hub           HubLogistico @relation(fields: [hubId], references: [id])
-  status        StatusLote   @default(ABERTO)
-  totalVolumeM3 Float        @default(0)
-  totalCost     Float? // preenchido quando o lote fecha (custo fixo + variavel do hub)
-  dispatchDate  DateTime?
-  createdAt     DateTime     @default(now())
-  pedidosLote   PedidoLote[]
-  repasse       Repasse?
+  id                 String              @id @default(cuid())
+  produtoId          String
+  produto            Produto             @relation("lote_produto", fields: [produtoId], references: [id])
+  // So pra representar a FK composta (fornecedorId precisa bater com o
+  // dono real do produto) -- nunca navegada pela aplicacao, mesmo padrao
+  // de DisponibilidadeFornecedor.produtoFornecedor (migration 20261112150000).
+  produtoFornecedor  Produto             @relation("lote_produto_fornecedor", fields: [produtoId, fornecedorId], references: [id, fornecedorId])
+  // Denormalizado de produto.fornecedorId -- RLS por coluna direta pro
+  // app_fornecedor confirmar/recusar o proprio lote, nunca subselect
+  // (mesmo motivo de sempre nesse projeto).
+  fornecedorId       String
+  hubId              String
+  hub                HubLogistico        @relation(fields: [hubId], references: [id])
+  status             StatusLote          @default(ABERTO)
+  // D-C (unidades comerciais): agregado em unidadeComercial do Produto do
+  // lote, nao m3 direto (renomeado de totalVolumeM3 no passo 4.5) -- ainda
+  // sem nada que o mantenha (nenhum trigger/servico escreve aqui hoje);
+  // manutencao do agregado + checagem contra HubLogistico.capacityM3 ficam
+  // para a E5 (job de casamento), ver CLAUDE.md secao 10 (lacunas conhecidas).
+  totalQuantidade    Decimal             @default(0)
+  totalCost          Float? // preenchido quando o lote fecha (custo fixo + variavel do hub)
+  dispatchDate       DateTime?
+  motivoCancelamento MotivoCancelamento? // so preenchido quando status = CANCELADO
+  createdAt          DateTime            @default(now())
+  pedidosLote        PedidoLote[]
+  repasse            Repasse?
 }
 
 model PedidoLote {
@@ -181,7 +299,13 @@ model PedidoLote {
   lote        Lote       @relation(fields: [loteId], references: [id])
   compradorId String
   comprador   Comprador  @relation(fields: [compradorId], references: [id])
-  volumeM3    Float
+  // Decisao 23/11/2026 (unidades comerciais): quantidade em
+  // unidadeComercial do produto do lote (Produto.unidadeComercial), nao
+  // mais m3 direto (nome anterior era volumeM3) -- o comprador declara
+  // "quero 10 sacos", nao "quero 2 m3". m3 (pro rateio/fn_breakdown_lote)
+  // e calculado via produto.volumePorUnidadeM3, nunca armazenado aqui.
+  quantidade  Float
+  // costShare continua em R$ -- nao afetado pela mudanca de unidade.
   // Valor rateado do frete deste lote proporcional ao volume do comprador --
   // calculado de forma transacional no fechamento do lote (ver OE2 no README).
   // Nullable, sem DEFAULT: so e preenchido pelo backend (app_service) no
@@ -189,6 +313,7 @@ model PedidoLote {
   // migration de GRANTs por coluna, design-backend.md secao 4.4).
   costShare   Float?
   pagamento   Pagamento?
+  avaliacao   Avaliacao?
 
   @@unique([loteId, compradorId])
 }
@@ -226,6 +351,11 @@ model Avaliacao {
   fornecedor     Fornecedor @relation(fields: [fornecedorId], references: [id])
   compradorId    String
   comprador      Comprador  @relation(fields: [compradorId], references: [id])
+  // Avaliacao verificada (decisao E4, 12/11/2026): uma avaliacao por
+  // pedido, nunca criada livremente -- o trigger fn_avaliacao_requer_entregue
+  // (migration dedicada) e quem decide se pode existir, nao so esta FK.
+  pedidoLoteId   String     @unique
+  pedidoLote     PedidoLote @relation(fields: [pedidoLoteId], references: [id])
   rating         Int // 1 a 5
   comment        String?
   // Preenchido de forma assincrona pela Google Cloud Natural Language API (OE4).

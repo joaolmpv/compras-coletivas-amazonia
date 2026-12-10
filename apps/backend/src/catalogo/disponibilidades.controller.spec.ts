@@ -11,7 +11,6 @@ describe('DisponibilidadesController', () => {
       buscarPorId: jest.fn().mockResolvedValue({ id: 'd1' }),
       criar: jest.fn().mockResolvedValue({ id: 'd1' }),
       atualizar: jest.fn().mockResolvedValue({ id: 'd1', quantidadeMaxima: 200 }),
-      remover: jest.fn().mockResolvedValue(undefined),
     };
     controller = new DisponibilidadesController(disponibilidades as unknown as DisponibilidadesService);
   });
@@ -36,10 +35,5 @@ describe('DisponibilidadesController', () => {
   it('atualizar delega ao service com id e dto', async () => {
     await controller.atualizar('d1', { quantidadeMaxima: 200 });
     expect(disponibilidades.atualizar).toHaveBeenCalledWith('d1', { quantidadeMaxima: 200 });
-  });
-
-  it('remover delega ao service', async () => {
-    await controller.remover('d1');
-    expect(disponibilidades.remover).toHaveBeenCalledWith('d1');
   });
 });
