@@ -45,6 +45,13 @@
 --      de app_service; app_comprador sem GRANT direto em Pagamento (so
 --      via fn_pagamento_comprador, fail-closed); app_fornecedor isolado
 --      por fornecedorId em Repasse; app_admin ve tudo.
+--  21. Job de casamento (E5): app_service le Produto.categoria e
+--      Fornecedor.reputationScore; trigger fn_lote_sensivel_requer_documentacao
+--      rejeita lote SENSIVEL CANDIDATO sem documentacaoSimulada; INSERT
+--      ... RETURNING em DocumentoSimulado funciona (achado real: Prisma
+--      sempre faz RETURNING, exige GRANT SELECT alem de INSERT); app_service
+--      marca IntencaoCompra como CASADA; DocumentoSimulado isolado de
+--      app_comprador, visivel a app_admin.
 
 BEGIN;
 
@@ -1198,6 +1205,95 @@ BEGIN
     cnt_pagamento = 2 AND cnt_repasse = 2,
     format('cnt_pagamento=%s cnt_repasse=%s', cnt_pagamento, cnt_repasse)
   );
+  RESET ROLE;
+END
+$$;
+
+-- --- Caso 21: job de casamento (E5) -- grants app_service + trigger ------
+-- fn_lote_sensivel_requer_documentacao + DocumentoSimulado ----------------
+
+INSERT INTO "Produto" (id, name, "precoPorUnidade", "unidadeComercial", "pesoPorUnidadeKg", "volumePorUnidadeM3", categoria, "fornecedorId", "createdAt") VALUES
+  ('test_produto_sensivel', 'Produto Sensivel Teste RLS', 10.0, 'caixa', 1, 0.01, 'SENSIVEL', 'test_fornecedor_1', now());
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_service;
+
+  SELECT count(*) INTO cnt FROM "Produto" WHERE id = 'test_produto_sensivel' AND categoria = 'SENSIVEL';
+  PERFORM pg_temp.registrar('caso 21a: app_service le Produto.categoria', cnt = 1);
+
+  SELECT count(*) INTO cnt FROM "Fornecedor" WHERE id = 'test_fornecedor_1';
+  PERFORM pg_temp.registrar('caso 21b: app_service le Fornecedor (reputationScore)', cnt = 1);
+
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  bloqueado boolean := false;
+BEGIN
+  SET LOCAL ROLE app_service;
+  BEGIN
+    INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "documentacaoSimulada")
+    VALUES ('test_lote_service_sensivel_sem_doc', 'test_produto_sensivel', 'test_fornecedor_1', 'test_hub_1', 'CANDIDATO', false);
+  EXCEPTION WHEN OTHERS THEN
+    bloqueado := true;
+  END;
+  PERFORM pg_temp.registrar('caso 21c: trigger rejeita lote SENSIVEL CANDIDATO sem documentacaoSimulada', bloqueado);
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  doc_id text;
+BEGIN
+  SET LOCAL ROLE app_service;
+
+  INSERT INTO "Lote" (id, "produtoId", "fornecedorId", "hubId", status, "documentacaoSimulada")
+  VALUES ('test_lote_service_sensivel_ok', 'test_produto_sensivel', 'test_fornecedor_1', 'test_hub_1', 'CANDIDATO', true);
+  PERFORM pg_temp.registrar('caso 21d: app_service cria lote SENSIVEL CANDIDATO com documentacaoSimulada=true', true);
+
+  -- INSERT ... RETURNING -- exatamente o que o Prisma faz (exigiu GRANT
+  -- SELECT alem de INSERT, migration 20261130150000 -- achado real pelo
+  -- teste e2e).
+  INSERT INTO "DocumentoSimulado" (id, "loteId", conteudo)
+  VALUES ('test_doc_simulado_1', 'test_lote_service_sensivel_ok', 'documento ficticio de teste')
+  RETURNING id INTO doc_id;
+  PERFORM pg_temp.registrar(
+    'caso 21e: app_service INSERT...RETURNING em DocumentoSimulado funciona',
+    doc_id = 'test_doc_simulado_1'
+  );
+
+  UPDATE "IntencaoCompra" SET status = 'CASADA' WHERE id = 'test_intencao_a';
+  PERFORM pg_temp.registrar('caso 21f: app_service marca IntencaoCompra como CASADA', true);
+
+  RESET ROLE;
+END
+$$;
+
+DO $$
+DECLARE
+  tem_grant boolean;
+BEGIN
+  SELECT has_table_privilege('app_comprador', '"DocumentoSimulado"', 'SELECT') INTO tem_grant;
+  PERFORM pg_temp.registrar(
+    'caso 21g: app_comprador sem GRANT em DocumentoSimulado (so app_service/app_admin)',
+    NOT tem_grant
+  );
+END
+$$;
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_admin;
+  SELECT count(*) INTO cnt FROM "DocumentoSimulado" WHERE id = 'test_doc_simulado_1';
+  PERFORM pg_temp.registrar('caso 21h: app_admin ve DocumentoSimulado (auditoria)', cnt = 1);
   RESET ROLE;
 END
 $$;

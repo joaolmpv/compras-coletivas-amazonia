@@ -71,6 +71,20 @@ enum StatusRepasse {
   LIBERADO
 }
 
+// E5 (job de casamento, 28/11/2026): categoria do produto condiciona a
+// regra de casamento (ver fn_lote_sensivel_requer_documentacao e a logica
+// do job em src/casamento/). SENSIVEL exige documentacaoSimulada=true
+// antes do lote nascer CANDIDATO; PERECIVEL so agrupa intencoes recentes;
+// ALTO_VALOR exige quantidadeMinima maior e prefere fornecedor com
+// reputacao alta -- essas duas ultimas regras sao so do JOB (constantes
+// configuraveis em TS), nao exigem coluna nova no banco.
+enum CategoriaProduto {
+  GERAL
+  PERECIVEL
+  SENSIVEL
+  ALTO_VALOR
+}
+
 // Credencial de autenticacao, separada da identidade de negocio (Comprador/
 // Fornecedor). Admin nao tem perfil (compradorId e fornecedorId ambos null).
 // Consistencia papel<->perfil nao e expressavel no schema do Prisma -- ver
@@ -148,6 +162,9 @@ model Produto {
   unidadeComercial              String // ex: "saco 50kg"
   pesoPorUnidadeKg              Float // CHECK > 0 na migration
   volumePorUnidadeM3            Float // CHECK > 0 na migration
+  // E5 (job de casamento): condiciona a regra de match -- ver enum
+  // CategoriaProduto.
+  categoria                     CategoriaProduto            @default(GERAL)
   fornecedorId                  String
   fornecedor                    Fornecedor                  @relation(fields: [fornecedorId], references: [id])
   lotes                         Lote[]                      @relation("lote_produto")
@@ -291,6 +308,22 @@ model Lote {
   createdAt          DateTime            @default(now())
   pedidosLote        PedidoLote[]
   repasse            Repasse?
+  // E5: so true quando o Produto do lote e categoria SENSIVEL e o job ja
+  // gerou o DocumentoSimulado -- gate estrutural em
+  // fn_lote_sensivel_requer_documentacao (trigger, BEFORE INSERT).
+  documentacaoSimulada Boolean           @default(false)
+  documentoSimulado    DocumentoSimulado?
+}
+
+// E5: registro ficticio gerado pelo job de casamento pra lote de Produto
+// categoria SENSIVEL -- so simulacao por agora (sem upload/validacao real),
+// existe so pra deixar a estrutura pronta pra quando isso virar de verdade.
+model DocumentoSimulado {
+  id        String   @id @default(cuid())
+  loteId    String   @unique
+  lote      Lote     @relation(fields: [loteId], references: [id])
+  conteudo  String
+  createdAt DateTime @default(now())
 }
 
 model PedidoLote {

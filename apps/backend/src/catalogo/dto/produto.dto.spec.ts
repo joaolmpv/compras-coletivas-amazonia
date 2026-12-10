@@ -33,6 +33,33 @@ describe('CriarProdutoSchema', () => {
     expect(() => CriarProdutoSchema.parse({ name: 'Produto', precoPorUnidade: 10 })).toThrow();
   });
 
+  it('aceita categoria opcional (E5)', () => {
+    expect(
+      CriarProdutoSchema.parse({
+        name: 'Produto',
+        precoPorUnidade: 10,
+        ...unidadesComerciais,
+        categoria: 'SENSIVEL',
+      }),
+    ).toMatchObject({ categoria: 'SENSIVEL' });
+  });
+
+  it('nao exige categoria -- banco aplica default GERAL quando ausente', () => {
+    const parsed = CriarProdutoSchema.parse({ name: 'Produto', precoPorUnidade: 10, ...unidadesComerciais });
+    expect(parsed.categoria).toBeUndefined();
+  });
+
+  it('rejeita categoria com valor fora do enum', () => {
+    expect(() =>
+      CriarProdutoSchema.parse({
+        name: 'Produto',
+        precoPorUnidade: 10,
+        ...unidadesComerciais,
+        categoria: 'INVALIDA',
+      }),
+    ).toThrow();
+  });
+
   it('rejeita pesoPorUnidadeKg ou volumePorUnidadeM3 nao positivo', () => {
     expect(() =>
       CriarProdutoSchema.parse({
