@@ -5,13 +5,14 @@ import { App } from 'supertest/types';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../src/app.module';
 
-// Fase final (consolidacao pre-defesa, 10/12/2026): teste de concorrencia
-// real que nao existia -- os testes de rateio/adesao ate aqui (lotes.e2e-spec.ts,
-// adesao.service.spec.ts) sao sequenciais ou mockados; nenhum dispara
-// requisicoes HTTP de verdade EM PARALELO contra o Postgres real pra
-// provar a defesa estrutural (constraint + trigger) sob corrida de
-// verdade, nao so o caminho de erro simulado. Resultado documentado em
-// docs/e4-concorrencia.md.
+// Fase final (consolidacao pre-defesa, 10-11/12/2026): teste de
+// concorrencia real que nao existia -- os testes de rateio/adesao ate
+// aqui (lotes.e2e-spec.ts, adesao.service.spec.ts) sao sequenciais ou
+// mockados; nenhum dispara requisicoes HTTP de verdade EM PARALELO
+// contra o Postgres real pra provar a defesa estrutural (constraint +
+// trigger + trava advisory) sob corrida de verdade, nao so o caminho de
+// erro simulado. Historico completo (achado original + causa raiz + fix
+// + numeros antes/depois) em docs/e4-concorrencia.md.
 const PREFIXO_TESTE = `e2e-concorrencia-${Date.now()}`;
 
 function emailDe(sufixo: string) {
@@ -147,85 +148,88 @@ describe('Concorrencia -- rateio e integridade transacional (E4)', () => {
     expect(pedidosDoComprador).toBe(1); // nunca 2 PedidoLote pro mesmo comprador+lote, mesmo sob corrida
   });
 
-  // it.failing (nao it): achado real documentado em docs/e4-concorrencia.md
-  // -- LotesService.fechar le pedidosLote 1x no inicio da propria
-  // transacao; sob READ COMMITTED, um aderir() concorrente pode passar
-  // pelo trigger fn_pedidolote_requer_lote_aberto (ve status ainda ABERTO,
-  // commit do fechar ainda nao aconteceu) e criar um PedidoLote que o
-  // snapshot do fechar nunca viu -- fica com costShare null e sem
-  // Pagamento pra sempre. it.failing documenta o bug sem deixar
-  // `npm run test:e2e` vermelho pro resto do projeto; se alguem corrigir a
-  // corrida (ex: SELECT ... FOR UPDATE ou advisory lock por loteId antes
-  // do snapshot em fechar), Jest avisa que o teste passou e isso precisa
-  // virar `it` normal.
-  it.failing('caso B -- adesoes concorrentes de compradores DIFERENTES, disparadas simultaneamente com o fechamento do lote: soma(costShare) sempre bate com totalCost, sem estado parcial', async () => {
-    const loteId = await criarLoteAberto();
+  // Achado real documentado em docs/e4-concorrencia.md, caso B: antes do
+  // fix (pg_advisory_xact_lock por loteId em AdesaoService.aderir e
+  // LotesService.fechar -- ver os dois services), 2-3 de 8 PedidoLote
+  // ficavam com costShare null e sem Pagamento em TODAS as execucoes
+  // manuais (4/4). Virou `it` normal (nao mais `it.failing`) depois do
+  // fix -- roda o MESMO cenario de corrida 50 vezes (criterio pedido:
+  // 0 orfaos em todas as execucoes) reusando os mesmos 8 compradores em
+  // 50 lotes diferentes, pra nao pagar o custo de criar 400 contas.
+  it('caso B (50 execucoes) -- adesoes concorrentes de compradores DIFERENTES, disparadas simultaneamente com o fechamento do lote: soma(costShare) sempre bate com totalCost, sem estado parcial, sem PedidoLote orfao', async () => {
     const N = 8;
+    const EXECUCOES = 50;
     const compradores = await Promise.all(
       Array.from({ length: N }, (_, i) => cadastrarCompradorEFazerLogin(`race-${i}`)),
     );
 
-    // Todas as N adesoes + o fechamento disparados NO MESMO INSTANTE
-    // (mesmo tick, Promise.all) -- ordem real de chegada ao Postgres fica
-    // a cargo do scheduler do Node/driver, nao controlada pelo teste.
-    const [adesoes, fechamento] = await Promise.all([
-      Promise.all(
-        compradores.map((c) =>
-          request(app.getHttpServer())
-            .post(`/lotes/${loteId}/aderir`)
-            .set('Authorization', `Bearer ${c.accessToken}`)
-            .send({ quantidade: 10 }),
+    let totalOrfaos = 0;
+    let totalAdesoesOk = 0;
+    let totalFechamentosOk = 0;
+    const diferencasMaximas: number[] = [];
+
+    for (let execucao = 0; execucao < EXECUCOES; execucao++) {
+      const loteId = await criarLoteAberto();
+
+      // Todas as N adesoes + o fechamento disparados NO MESMO INSTANTE
+      // (mesmo tick, Promise.all) -- ordem real de chegada ao Postgres
+      // fica a cargo do scheduler do Node/driver, nao controlada pelo
+      // teste.
+      const [adesoes, fechamento] = await Promise.all([
+        Promise.all(
+          compradores.map((c) =>
+            request(app.getHttpServer())
+              .post(`/lotes/${loteId}/aderir`)
+              .set('Authorization', `Bearer ${c.accessToken}`)
+              .send({ quantidade: 10 }),
+          ),
         ),
-      ),
-      request(app.getHttpServer())
-        .post(`/lotes/${loteId}/fechar`)
-        .set('Authorization', `Bearer ${fornecedor.accessToken}`)
-        .send({}),
-    ]);
+        request(app.getHttpServer())
+          .post(`/lotes/${loteId}/fechar`)
+          .set('Authorization', `Bearer ${fornecedor.accessToken}`)
+          .send({}),
+      ]);
 
-    const adesoesOk = adesoes.filter((r) => r.status === 201).length;
-    const adesoesRejeitadas = adesoes.filter((r) => r.status === 409).length;
-    const adesoesOutroStatus = adesoes.filter((r) => r.status !== 201 && r.status !== 409);
+      const adesoesOk = adesoes.filter((r) => r.status === 201).length;
+      const adesoesOutroStatus = adesoes.filter((r) => r.status !== 201 && r.status !== 409);
 
-    const loteFinal = await admin.lote.findUniqueOrThrow({ where: { id: loteId } });
-    const pedidos = await admin.pedidoLote.findMany({ where: { loteId } });
-    const pagamentos = await admin.pagamento.findMany({ where: { pedidoLote: { loteId } } });
+      const loteFinal = await admin.lote.findUniqueOrThrow({ where: { id: loteId } });
+      const pedidos = await admin.pedidoLote.findMany({ where: { loteId } });
+      const pagamentos = await admin.pagamento.findMany({ where: { pedidoLote: { loteId } } });
 
-    const somaCostShare = pedidos.reduce((acc, p) => acc + (p.costShare ?? 0), 0);
-    const pedidosSemCostShare = pedidos.filter((p) => p.costShare === null).length;
-    const todosTemPagamento = pedidos.every((p) => pagamentos.some((pg) => pg.pedidoLoteId === p.id));
+      const somaCostShare = pedidos.reduce((acc, p) => acc + (p.costShare ?? 0), 0);
+      const pedidosSemCostShare = pedidos.filter((p) => p.costShare === null).length;
+      const todosTemPagamento = pedidos.every((p) => pagamentos.some((pg) => pg.pedidoLoteId === p.id));
+      const diferenca = Math.abs((loteFinal.totalCost ?? 0) - somaCostShare);
+
+      totalOrfaos += pedidosSemCostShare;
+      totalAdesoesOk += adesoesOk;
+      if (fechamento.status === 201) totalFechamentosOk++;
+      diferencasMaximas.push(diferenca);
+
+      // Falha IMEDIATA na execucao exata que violar a invariante, com o
+      // numero da execucao no proprio assert -- nao so no agregado final.
+      expect([execucao, adesoesOutroStatus]).toEqual([execucao, []]);
+      expect([execucao, pedidos.length]).toEqual([execucao, adesoesOk]);
+      expect([execucao, pedidosSemCostShare]).toEqual([execucao, 0]);
+      expect([execucao, todosTemPagamento]).toEqual([execucao, true]);
+      expect(diferenca).toBeLessThan(0.01);
+    }
 
     // eslint-disable-next-line no-console
     console.log(
       JSON.stringify({
-        caso: 'B',
+        caso: 'B (pos-fix)',
+        execucoes: EXECUCOES,
         N,
-        fechamentoStatus: fechamento.status,
-        adesoesOk,
-        adesoesRejeitadas,
-        adesoesOutroStatus: adesoesOutroStatus.map((r) => r.status),
-        totalPedidoLoteNoBanco: pedidos.length,
-        totalCost: loteFinal.totalCost,
-        somaCostShare,
-        diferenca: loteFinal.totalCost !== null ? Math.abs(loteFinal.totalCost - somaCostShare) : null,
-        pedidosSemCostShare,
-        todosTemPagamento,
+        totalAdesoesAceitas: totalAdesoesOk,
+        totalFechamentosOk,
+        totalOrfaos,
+        diferencaMaxima: Math.max(...diferencasMaximas),
       }),
     );
 
-    expect(fechamento.status).toBe(201); // LotesController.fechar sem @HttpCode -- default do Nest p/ POST
-    expect(adesoesOutroStatus).toHaveLength(0);
-    // Toda adesao aceita (201) tem que ter virado PedidoLote de verdade;
-    // nenhuma "perdida" nem nenhuma a mais do que as aceitas.
-    expect(pedidos.length).toBe(adesoesOk);
-    // Nunca estado parcial: se o lote fechou, TODO PedidoLote existente
-    // (so podem ser os que entraram ANTES do fechar, por definicao do
-    // trigger) tem costShare calculado e Pagamento criado -- nunca null,
-    // nunca faltando.
-    expect(pedidosSemCostShare).toBe(0);
-    expect(todosTemPagamento).toBe(true);
-    // Integridade do rateio: soma dos custos individuais == custo total
-    // do lote, com tolerancia so de ponto flutuante.
-    expect(Math.abs((loteFinal.totalCost ?? 0) - somaCostShare)).toBeLessThan(0.01);
-  });
+    expect(totalFechamentosOk).toBe(EXECUCOES);
+    expect(totalOrfaos).toBe(0);
+  }, 120_000); // 50 execucoes com 9 requisicoes HTTP cada -- acima do timeout default de 5s do Jest
 });

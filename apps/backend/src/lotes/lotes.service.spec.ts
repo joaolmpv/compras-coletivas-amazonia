@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 function buildTxMock() {
   return {
     $executeRawUnsafe: jest.fn(),
+    $executeRaw: jest.fn(),
     lote: {
       findMany: jest.fn(),
       count: jest.fn(),
@@ -212,6 +213,9 @@ describe('LotesService', () => {
         tx,
         expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'FECHAR', atorId: 'usr-1' }),
       );
+      // docs/e4-concorrencia.md -- trava advisory por loteId ANTES de ler
+      // pedidosLote, serializando contra AdesaoService.aderir concorrente.
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     });
 
     it('lote sem nenhum PedidoLote: totalCost so com custo fixo, sem criar Pagamento', async () => {

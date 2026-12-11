@@ -99,11 +99,23 @@ export class LotesService {
    * PROPRIA com SET LOCAL ROLE app_service (mesmo padrao de
    * CasamentoService.executar), porque calcular totalCost/costShare e
    * criar Pagamento exige privilegio que app_fornecedor nao tem e nao
-   * devia ter (seria o fornecedor se auto-atribuindo o proprio custo). */
+   * devia ter (seria o fornecedor se auto-atribuindo o proprio custo).
+   *
+   * Achado real (docs/e4-concorrencia.md, caso B) + fix: o SELECT de
+   * pedidosLote abaixo era a UNICA leitura do estado -- sem travar nada
+   * antes dela, uma adesao concorrente (AdesaoService.aderir) podia
+   * commitar um PedidoLote novo ENTRE essa leitura e o UPDATE de status,
+   * ficando pra sempre fora do totalCost/costShare calculados aqui (sem
+   * erro nenhum pro comprador, que recebia 201 normalmente). Mesma trava
+   * advisory por loteId de aderir() -- quem pegar primeiro, o outro so
+   * segue depois do commit/rollback de quem pegou primeiro, entao o
+   * SELECT abaixo sempre reflete TODO PedidoLote que foi aceito antes
+   * deste fechamento. */
   async fechar(id: string, atorId: string) {
     await this.exigirStatus(id, 'ABERTO');
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
 
       const lote = await tx.lote.findUniqueOrThrow({
         where: { id },

@@ -39,9 +39,24 @@ export class AdesaoService {
    * ANTES do INSERT, da um 409 limpo no caminho comum -- o trigger
    * fn_pedidolote_requer_lote_aberto (migration 20261126150000) e a
    * defesa estrutural pra corrida (lote mudou de estado entre o SELECT e
-   * o INSERT), mapeada pro mesmo codigo em mapErro. */
+   * o INSERT), mapeada pro mesmo codigo em mapErro.
+   *
+   * Achado real (docs/e4-concorrencia.md, caso B): o trigger acima NAO
+   * bastava contra a corrida com LotesService.fechar -- fechar() le
+   * pedidosLote 1x no inicio da PROPRIA transacao; sob READ COMMITTED,
+   * uma adesao concorrente podia passar pelo trigger (via ainda status
+   * ABERTO, porque o commit do fechar ainda nao tinha acontecido) e
+   * criar um PedidoLote que o snapshot de fechar() nunca via -- aceito
+   * (201) mas sem costShare/Pagamento pra sempre. Fix: pg_advisory_xact_lock
+   * por loteId (mesmo padrao de fn_registrar_auditoria/E6, sem GRANT
+   * especial -- PUBLIC tem EXECUTE nessas funcoes por padrao) ANTES de
+   * ler o status, serializando aderir() e fechar() no MESMO lote: quem
+   * pegar a trava primeiro, o outro so le o status/snapshot depois do
+   * commit/rollback de quem pegou primeiro -- nunca mais um 201 fora do
+   * rateio. */
   async aderir(compradorId: string, loteId: string, dto: AderirLoteDto, atorId: string) {
     const tx = this.dbContext.getTx();
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${loteId}))`;
     const lote = await tx.lote.findUnique({ where: { id: loteId } });
     if (!lote) {
       throw new AppException('RECURSO_NAO_ENCONTRADO', 'lote nao encontrado', HttpStatus.NOT_FOUND);
