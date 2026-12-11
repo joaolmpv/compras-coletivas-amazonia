@@ -384,7 +384,7 @@ docs/
 - Casos 23a–23f: reputação (OE4) — `app_service` grava `reputationScore`/`sentimentScore`; `app_fornecedor` restrito a `Fornecedor.name`
 - Casos 24a–24f: `fn_registrar_auditoria` (E6) — só `app_service`/`app_auth` tem `EXECUTE`; hash encadeia corretamente; `app_admin` lê `LogAuditoria` direto; `app_service` sem `SELECT` direto na tabela
 - Casos 25a–25c: `IntencaoCompra.loteId` (E7) — `app_service` grava; `app_comprador`/`app_fornecedor` sem `UPDATE` nenhum em `IntencaoCompra`
-- Total atual: **103/103 passando** (`rls-isolation.sql`, local) + todos os casos de `rls-app-backend.sql`
+- Total atual: **103/103 passando** (`rls-isolation.sql`, local e Supabase) + todos os casos de `rls-app-backend.sql`
 - Próximos casos: conforme entidades novas das próximas etapas
 
 ### Cobertura mínima
