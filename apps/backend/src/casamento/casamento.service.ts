@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import type { CategoriaProduto, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { EventosLoteService } from '../eventos/eventos-lote.service';
 import {
   PERECIVEL_JANELA_DIAS,
   ALTO_VALOR_FATOR_QUANTIDADE_MINIMA,
@@ -38,6 +39,7 @@ export class CasamentoService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
+    @Inject(EventosLoteService) private readonly eventos: EventosLoteService,
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR)
@@ -50,7 +52,9 @@ export class CasamentoService {
   }
 
   async executar(): Promise<ResultadoCasamento> {
-    return this.prisma.$transaction(async (tx) => {
+    const criados: Array<{ loteId: string; fornecedorId: string }> = [];
+
+    const resultado = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
 
       const candidatos = await this.montarCandidatos(tx);
@@ -58,11 +62,29 @@ export class CasamentoService {
 
       const lotesCriados: string[] = [];
       for (const candidato of aceitos) {
-        lotesCriados.push(await this.criarLoteCandidato(tx, candidato));
+        const loteId = await this.criarLoteCandidato(tx, candidato);
+        lotesCriados.push(loteId);
+        criados.push({ loteId, fornecedorId: candidato.fornecedorId });
       }
 
       return { lotesCriados, descartadosPorCapacidade: descartados.length };
     });
+
+    // E7 (SSE) -- so depois do commit da transacao (await acima ja
+    // resolveu). Fornecedor e quem precisa saber: ha um CANDIDATO novo
+    // esperando confirmacao -- comprador ainda nao (so no momento em que
+    // vira ABERTO, LotesService.confirmar -- ver nota la).
+    for (const { loteId, fornecedorId } of criados) {
+      this.eventos.emitir({
+        loteId,
+        status: 'CANDIDATO',
+        compradorIds: [],
+        fornecedorId,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return resultado;
   }
 
   /** Filtro obrigatorio: mesmo produtoId x mesmo hubId (via
@@ -210,7 +232,10 @@ export class CasamentoService {
 
     await tx.intencaoCompra.updateMany({
       where: { id: { in: candidato.intencaoIds } },
-      data: { status: 'CASADA' },
+      // E7 (SSE): loteId junto com CASADA -- sem isso, no momento em que
+      // este lote vira ABERTO (LotesService.confirmar) nao ha como saber
+      // quais compradores notificar (ainda nao existe PedidoLote).
+      data: { status: 'CASADA', loteId: lote.id },
     });
 
     // E6 -- atorId null (job automatico, ver design-backend.md secao 6):

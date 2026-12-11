@@ -61,6 +61,9 @@
 --      app_admin le LogAuditoria direto (GRANT SELECT); app_service NAO
 --      tem SELECT direto na tabela (so a funcao, SECURITY DEFINER, le por
 --      dentro com privilegio de app_definer).
+--  25. IntencaoCompra.loteId (E7, SSE): app_service grava (mesmo padrao
+--      de "status"); app_comprador/app_fornecedor continuam sem UPDATE
+--      nenhum em IntencaoCompra (coluna nova nao abriu brecha).
 
 BEGIN;
 
@@ -1603,6 +1606,49 @@ BEGIN
     'caso 24f: app_service SEM SELECT direto em LogAuditoria (so via funcao SECURITY DEFINER)',
     bloqueado
   );
+END
+$$;
+
+-- --- Caso 25: IntencaoCompra.loteId (E7, SSE) -------------------------------
+
+DO $$
+DECLARE
+  bloqueado boolean;
+  loteid_gravado text;
+BEGIN
+  -- 25a: app_service grava loteId (mesmo padrao de "status", migration
+  -- 20261130130000 -- GRANT por coluna, policy de linha ja existente
+  -- cobre UPDATE em geral).
+  SET LOCAL ROLE app_service;
+  UPDATE "IntencaoCompra" SET "loteId" = 'test_lote_1', status = 'CASADA' WHERE id = 'test_intencao_a';
+  RESET ROLE;
+  SELECT "loteId" INTO loteid_gravado FROM "IntencaoCompra" WHERE id = 'test_intencao_a';
+  PERFORM pg_temp.registrar('caso 25a: app_service grava IntencaoCompra.loteId', loteid_gravado = 'test_lote_1');
+
+  -- 25b/25c: app_comprador/app_fornecedor nunca tiveram GRANT UPDATE
+  -- nenhum em IntencaoCompra (so SELECT/DELETE/INSERT por coluna) --
+  -- confirma que a coluna nova nao abriu brecha nenhuma pra eles.
+  SET LOCAL ROLE app_comprador;
+  SET LOCAL app.comprador_id = 'test_comprador_a';
+  bloqueado := false;
+  BEGIN
+    UPDATE "IntencaoCompra" SET "loteId" = 'test_lote_2' WHERE id = 'test_intencao_a';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  RESET ROLE;
+  PERFORM pg_temp.registrar('caso 25b: app_comprador sem UPDATE em IntencaoCompra.loteId', bloqueado);
+
+  SET LOCAL ROLE app_fornecedor;
+  SET LOCAL app.fornecedor_id = 'test_fornecedor_1';
+  bloqueado := false;
+  BEGIN
+    UPDATE "IntencaoCompra" SET "loteId" = 'test_lote_2' WHERE id = 'test_intencao_a';
+  EXCEPTION WHEN insufficient_privilege THEN
+    bloqueado := true;
+  END;
+  RESET ROLE;
+  PERFORM pg_temp.registrar('caso 25c: app_fornecedor sem UPDATE em IntencaoCompra.loteId', bloqueado);
 END
 $$;
 

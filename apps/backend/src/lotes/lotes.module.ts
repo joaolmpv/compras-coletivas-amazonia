@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { AuditoriaModule } from '../auditoria/auditoria.module';
+import { EventosModule } from '../eventos/eventos.module';
 import { IntencoesController } from './intencoes.controller';
 import { IntencoesService } from './intencoes.service';
 import { LotesController } from './lotes.controller';
@@ -18,7 +19,7 @@ import { PedidosController } from './pedidos.controller';
 // (frontend) -- so leitura, delegam pro AdesaoService (sem GRANT/politica
 // RLS novo, ver nota em AdesaoService.listarDisponiveis/meusPedidos).
 @Module({
-  imports: [AuthModule, AuditoriaModule],
+  imports: [AuthModule, AuditoriaModule, EventosModule],
   controllers: [
     IntencoesController,
     LotesController,

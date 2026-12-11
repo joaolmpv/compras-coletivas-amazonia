@@ -44,13 +44,15 @@ describe('CasamentoService', () => {
   let tx: ReturnType<typeof buildTxMock>;
   let prisma: { $transaction: jest.Mock };
   let auditoria: { registrar: jest.Mock };
+  let eventos: { emitir: jest.Mock };
   let service: CasamentoService;
 
   beforeEach(() => {
     tx = buildTxMock();
     prisma = { $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(tx)) };
     auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
-    service = new CasamentoService(prisma as unknown as PrismaService, auditoria as never);
+    eventos = { emitir: jest.fn() };
+    service = new CasamentoService(prisma as unknown as PrismaService, auditoria as never, eventos as never);
     tx.lote.create.mockImplementation(({ data }: { data: { produtoId: string } }) =>
       Promise.resolve({ id: `lote-${data.produtoId}`, ...data }),
     );
@@ -79,12 +81,18 @@ describe('CasamentoService', () => {
     });
     expect(tx.intencaoCompra.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['i1', 'i2'] } },
-      data: { status: 'CASADA' },
+      data: { status: 'CASADA', loteId: 'lote-p1' },
     });
     // E6 -- atorId null: job automatico, nunca uma identidade de usuario.
     expect(auditoria.registrar).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ entidade: 'Lote', entidadeId: 'lote-p1', acao: 'CRIAR', atorId: null }),
+    );
+    // E7 (SSE) -- SO o fornecedor nesse momento (CANDIDATO ainda precisa
+    // de confirmacao); o comprador so e avisado quando vira ABERTO
+    // (LotesService.confirmar).
+    expect(eventos.emitir).toHaveBeenCalledWith(
+      expect.objectContaining({ loteId: 'lote-p1', status: 'CANDIDATO', compradorIds: [], fornecedorId: 'f1' }),
     );
   });
 
