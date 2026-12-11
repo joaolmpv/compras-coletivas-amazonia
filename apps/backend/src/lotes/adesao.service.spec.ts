@@ -8,6 +8,7 @@ function buildTxMock() {
     pedidoLote: { create: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     $queryRaw: jest.fn(),
     $executeRawUnsafe: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 }
 
@@ -50,6 +51,9 @@ describe('AdesaoService', () => {
       expect(tx.pedidoLote.create).toHaveBeenCalledWith({
         data: { loteId: 'l1', compradorId: 'c1', quantidade: 10 },
       });
+      // docs/e4-concorrencia.md -- trava advisory por loteId ANTES de ler
+      // o status, serializando contra LotesService.fechar concorrente.
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       // E6 -- so app_service tem EXECUTE em fn_registrar_auditoria.
       expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SET LOCAL ROLE app_service');
       expect(auditoria.registrar).toHaveBeenCalledWith(
