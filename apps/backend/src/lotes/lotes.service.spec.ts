@@ -15,8 +15,11 @@ function buildTxMock() {
       update: jest.fn(),
     },
     pedidoLote: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
+    },
+    intencaoCompra: {
+      findMany: jest.fn().mockResolvedValue([]),
     },
     pagamento: {
       create: jest.fn(),
@@ -44,6 +47,7 @@ function transicaoInvalida() {
 describe('LotesService', () => {
   let tx: ReturnType<typeof buildTxMock>;
   let auditoria: { registrar: jest.Mock };
+  let eventos: { emitir: jest.Mock };
   let service: LotesService;
 
   beforeEach(() => {
@@ -57,7 +61,8 @@ describe('LotesService', () => {
     // abrem (mesmo padrao de casamento.service.spec.ts).
     const prisma = { $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(tx)) };
     auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
-    service = new LotesService(dbContext, prisma as unknown as PrismaService, auditoria as never);
+    eventos = { emitir: jest.fn() };
+    service = new LotesService(dbContext, prisma as unknown as PrismaService, auditoria as never, eventos as never);
   });
 
   describe('listar', () => {
@@ -91,9 +96,10 @@ describe('LotesService', () => {
   describe('confirmar', () => {
     it('atualiza o status pra ABERTO quando o lote esta CANDIDATO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
-      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
+      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'ABERTO', fornecedorId: 'f1' });
+      tx.intencaoCompra.findMany.mockResolvedValue([{ compradorId: 'c1' }, { compradorId: 'c2' }]);
       const resultado = await service.confirmar('l1', 'usr-1');
-      expect(resultado).toEqual({ id: 'l1', status: 'ABERTO' });
+      expect(resultado).toEqual({ id: 'l1', status: 'ABERTO', fornecedorId: 'f1' });
       expect(tx.lote.update).toHaveBeenCalledWith({ where: { id: 'l1' }, data: { status: 'ABERTO' } });
       // E6 -- troca pra app_service DEPOIS do update (RLS normal de
       // app_fornecedor ja rodou), so pra poder chamar fn_registrar_auditoria.
@@ -101,6 +107,14 @@ describe('LotesService', () => {
       expect(auditoria.registrar).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'CONFIRMAR', atorId: 'usr-1' }),
+      );
+      // E7 (SSE) -- momento da descoberta: compradores das intencoes
+      // casadas pra este lote (ainda sem PedidoLote nenhum).
+      expect(tx.intencaoCompra.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { loteId: 'l1' } }),
+      );
+      expect(eventos.emitir).toHaveBeenCalledWith(
+        expect.objectContaining({ loteId: 'l1', status: 'ABERTO', compradorIds: ['c1', 'c2'], fornecedorId: 'f1' }),
       );
     });
 
@@ -142,9 +156,20 @@ describe('LotesService', () => {
   describe('recusar', () => {
     it('atualiza status/motivoCancelamento quando o lote esta CANDIDATO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'CANDIDATO' });
-      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' });
+      tx.lote.update.mockResolvedValue({
+        id: 'l1',
+        status: 'CANCELADO',
+        motivoCancelamento: 'FORNECEDOR_RECUSOU',
+        fornecedorId: 'f1',
+      });
+      tx.intencaoCompra.findMany.mockResolvedValue([{ compradorId: 'c1' }]);
       const resultado = await service.recusar('l1', 'usr-1');
-      expect(resultado).toEqual({ id: 'l1', status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' });
+      expect(resultado).toEqual({
+        id: 'l1',
+        status: 'CANCELADO',
+        motivoCancelamento: 'FORNECEDOR_RECUSOU',
+        fornecedorId: 'f1',
+      });
       expect(tx.lote.update).toHaveBeenCalledWith({
         where: { id: 'l1' },
         data: { status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_RECUSOU' },
@@ -152,6 +177,15 @@ describe('LotesService', () => {
       expect(auditoria.registrar).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'RECUSAR', atorId: 'usr-1' }),
+      );
+      expect(eventos.emitir).toHaveBeenCalledWith(
+        expect.objectContaining({
+          loteId: 'l1',
+          status: 'CANCELADO',
+          motivoCancelamento: 'FORNECEDOR_RECUSOU',
+          compradorIds: ['c1'],
+          fornecedorId: 'f1',
+        }),
       );
     });
 
@@ -183,8 +217,8 @@ describe('LotesService', () => {
         hub: { fixedDispatchCost: 100, variableCostPerM3: 10 },
         produto: { volumePorUnidadeM3: 0.1 },
         pedidosLote: [
-          { id: 'pl1', quantidade: 10 },
-          { id: 'pl2', quantidade: 20 },
+          { id: 'pl1', quantidade: 10, compradorId: 'c1' },
+          { id: 'pl2', quantidade: 20, compradorId: 'c2' },
         ],
         ...overrides,
       };
@@ -193,7 +227,7 @@ describe('LotesService', () => {
     it('calcula totalCost/costShare proporcional e cria Pagamento RETIDO por PedidoLote', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'ABERTO' });
       tx.lote.findUniqueOrThrow.mockResolvedValue(loteCompleto());
-      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'FECHADO', totalCost: 130 });
+      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'FECHADO', totalCost: 130, fornecedorId: 'f1' });
 
       const resultado = await service.fechar('l1', 'usr-1');
 
@@ -208,7 +242,7 @@ describe('LotesService', () => {
         data: { pedidoLoteId: 'pl1', status: 'RETIDO', valor: expect.closeTo(43.33, 1) },
       });
       expect(tx.pagamento.create).toHaveBeenCalledTimes(2);
-      expect(resultado).toEqual({ id: 'l1', status: 'FECHADO', totalCost: 130 });
+      expect(resultado).toEqual({ id: 'l1', status: 'FECHADO', totalCost: 130, fornecedorId: 'f1' });
       expect(auditoria.registrar).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'FECHAR', atorId: 'usr-1' }),
@@ -216,6 +250,11 @@ describe('LotesService', () => {
       // docs/e4-concorrencia.md -- trava advisory por loteId ANTES de ler
       // pedidosLote, serializando contra AdesaoService.aderir concorrente.
       expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      // E7 (SSE) -- participantes de verdade (pl1/pl2 de loteCompleto()),
+      // emitido SO depois do $transaction resolver (ja resolveu aqui).
+      expect(eventos.emitir).toHaveBeenCalledWith(
+        expect.objectContaining({ loteId: 'l1', status: 'FECHADO', compradorIds: ['c1', 'c2'], fornecedorId: 'f1' }),
+      );
     });
 
     it('lote sem nenhum PedidoLote: totalCost so com custo fixo, sem criar Pagamento', async () => {
@@ -239,7 +278,8 @@ describe('LotesService', () => {
   describe('despachar', () => {
     it('ABERTO->FECHADO->DESPACHADO: atualiza status e dispatchDate', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'FECHADO' });
-      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'DESPACHADO' });
+      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'DESPACHADO', fornecedorId: 'f1' });
+      tx.pedidoLote.findMany.mockResolvedValue([{ compradorId: 'c1' }]);
 
       await service.despachar('l1', 'usr-1');
 
@@ -250,6 +290,9 @@ describe('LotesService', () => {
       expect(auditoria.registrar).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'DESPACHAR', atorId: 'usr-1' }),
+      );
+      expect(eventos.emitir).toHaveBeenCalledWith(
+        expect.objectContaining({ loteId: 'l1', status: 'DESPACHADO', compradorIds: ['c1'], fornecedorId: 'f1' }),
       );
     });
 
@@ -263,7 +306,10 @@ describe('LotesService', () => {
     it('libera os Pagamento RETIDO e cria o Repasse com o valor somado', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'DESPACHADO' });
       tx.lote.update.mockResolvedValue({ id: 'l1', status: 'ENTREGUE', fornecedorId: 'f1' });
-      tx.pedidoLote.findMany.mockResolvedValue([{ id: 'pl1' }, { id: 'pl2' }]);
+      tx.pedidoLote.findMany.mockResolvedValue([
+        { id: 'pl1', compradorId: 'c1' },
+        { id: 'pl2', compradorId: 'c2' },
+      ]);
       tx.pagamento.findMany.mockResolvedValue([
         { id: 'pg1', valor: 40 },
         { id: 'pg2', valor: 60 },
@@ -284,6 +330,9 @@ describe('LotesService', () => {
         expect.objectContaining({ entidade: 'Lote', entidadeId: 'l1', acao: 'ENTREGAR', atorId: 'usr-1' }),
       );
       expect(resultado).toEqual({ id: 'l1', status: 'ENTREGUE', fornecedorId: 'f1' });
+      expect(eventos.emitir).toHaveBeenCalledWith(
+        expect.objectContaining({ loteId: 'l1', status: 'ENTREGUE', compradorIds: ['c1', 'c2'], fornecedorId: 'f1' }),
+      );
     });
 
     it('rejeita com TRANSICAO_INVALIDA quando o lote nao esta DESPACHADO', async () => {
@@ -295,8 +344,13 @@ describe('LotesService', () => {
   describe('marcarNaoDespachado', () => {
     it('FECHADO->CANCELADO (FORNECEDOR_NAO_DESPACHOU): reembolsa os Pagamento RETIDO', async () => {
       tx.lote.findUnique.mockResolvedValue({ id: 'l1', status: 'FECHADO' });
-      tx.lote.update.mockResolvedValue({ id: 'l1', status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU' });
-      tx.pedidoLote.findMany.mockResolvedValue([{ id: 'pl1' }]);
+      tx.lote.update.mockResolvedValue({
+        id: 'l1',
+        status: 'CANCELADO',
+        motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU',
+        fornecedorId: 'f1',
+      });
+      tx.pedidoLote.findMany.mockResolvedValue([{ id: 'pl1', compradorId: 'c1' }]);
 
       const resultado = await service.marcarNaoDespachado('l1', 'usr-1');
 
@@ -316,6 +370,15 @@ describe('LotesService', () => {
           entidadeId: 'l1',
           acao: 'MARCAR_NAO_DESPACHADO',
           atorId: 'usr-1',
+        }),
+      );
+      expect(eventos.emitir).toHaveBeenCalledWith(
+        expect.objectContaining({
+          loteId: 'l1',
+          status: 'CANCELADO',
+          motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU',
+          compradorIds: ['c1'],
+          fornecedorId: 'f1',
         }),
       );
     });

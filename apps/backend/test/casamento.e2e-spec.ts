@@ -43,10 +43,13 @@ describe('CasamentoModule (e2e)', () => {
   afterAll(async () => {
     await admin.documentoSimulado.deleteMany({ where: { lote: { hubId } } });
     await admin.pedidoLote.deleteMany({ where: { lote: { hubId } } });
-    await admin.lote.deleteMany({ where: { hubId } });
+    // E7 (SSE): IntencaoCompra.loteId -> Lote (ON DELETE RESTRICT) --
+    // precisa sumir ANTES do Lote, senao o deleteMany abaixo falha com
+    // violacao de FK (mesma razao de PedidoLote/DocumentoSimulado acima).
     await admin.intencaoCompra.deleteMany({
       where: { comprador: { email: { contains: PREFIXO_TESTE } } },
     });
+    await admin.lote.deleteMany({ where: { hubId } });
     await admin.disponibilidadeFornecedor.deleteMany({ where: { hubId } });
     await admin.produto.deleteMany({
       where: { fornecedor: { document: { contains: PREFIXO_TESTE } } },

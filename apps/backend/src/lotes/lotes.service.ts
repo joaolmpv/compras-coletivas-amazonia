@@ -6,6 +6,7 @@ import { AppException } from '../common/app-exception';
 import { paginar, skipTake, type Paginado } from '../common/pagination';
 import type { ListarLotesQuery } from './dto/lote.dto';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { EventosLoteService } from '../eventos/eventos-lote.service';
 
 @Injectable()
 export class LotesService {
@@ -13,6 +14,7 @@ export class LotesService {
     @Inject(DbContextService) private readonly dbContext: DbContextService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
+    @Inject(EventosLoteService) private readonly eventos: EventosLoteService,
   ) {}
 
   /** Sem filtro de fornecedorId no WHERE -- a politica lote_select_fornecedor
@@ -63,6 +65,14 @@ export class LotesService {
         atorId,
         dadosDepois: { status: atualizado.status },
       });
+      // E7 (SSE) -- o MOMENTO da descoberta pro comprador: CANDIDATO so
+      // notificava o fornecedor (CasamentoService.executar); aqui o lote
+      // vira ABERTO de verdade, e os compradores cujas intencoes casaram
+      // pra ele (IntencaoCompra.loteId, ainda sem nenhum PedidoLote) sao
+      // quem precisa saber que já pode aderir -- lacuna registrada em
+      // CLAUDE.md secao 10 ("comprador nao e avisado hoje").
+      const compradorIds = await this.compradoresComIntencaoNoLote(tx, id);
+      this.emitirEvento({ loteId: id, status: atualizado.status, compradorIds, fornecedorId: atualizado.fornecedorId });
       return atualizado;
     } catch (err) {
       throw this.mapErro(err);
@@ -85,6 +95,14 @@ export class LotesService {
         acao: 'RECUSAR',
         atorId,
         dadosDepois: { status: atualizado.status, motivoCancelamento: atualizado.motivoCancelamento },
+      });
+      const compradorIds = await this.compradoresComIntencaoNoLote(tx, id);
+      this.emitirEvento({
+        loteId: id,
+        status: atualizado.status,
+        motivoCancelamento: atualizado.motivoCancelamento,
+        compradorIds,
+        fornecedorId: atualizado.fornecedorId,
       });
       return atualizado;
     } catch (err) {
@@ -113,7 +131,9 @@ export class LotesService {
    * deste fechamento. */
   async fechar(id: string, atorId: string) {
     await this.exigirStatus(id, 'ABERTO');
-    return this.prisma.$transaction(async (tx) => {
+    let compradorIds: string[] = [];
+
+    const atualizado = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
 
@@ -148,18 +168,27 @@ export class LotesService {
           dadosDepois: { status: atualizado.status, totalCost: atualizado.totalCost },
         });
 
+        compradorIds = [...new Set(lote.pedidosLote.map((p) => p.compradorId))];
         return atualizado;
       } catch (err) {
         throw this.mapErro(err);
       }
     });
+
+    // E7 (SSE) -- SO depois do commit (await acima ja resolveu) -- os
+    // participantes de verdade (PedidoLote), nao mais as intencoes (a
+    // partir de ABERTO, quem conta e quem aderiu).
+    this.emitirEvento({ loteId: id, status: atualizado.status, compradorIds, fornecedorId: atualizado.fornecedorId });
+    return atualizado;
   }
 
   /** FECHADO -> DESPACHADO. Sem efeito em Pagamento/Repasse -- so marca
    * quando o despacho aconteceu (simulado). */
   async despachar(id: string, atorId: string) {
     await this.exigirStatus(id, 'FECHADO');
-    return this.prisma.$transaction(async (tx) => {
+    let compradorIds: string[] = [];
+
+    const atualizado = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
       try {
         const atualizado = await tx.lote.update({
@@ -173,11 +202,15 @@ export class LotesService {
           atorId,
           dadosDepois: { status: atualizado.status, dispatchDate: atualizado.dispatchDate },
         });
+        compradorIds = await this.compradoresParticipantes(tx, id);
         return atualizado;
       } catch (err) {
         throw this.mapErro(err);
       }
     });
+
+    this.emitirEvento({ loteId: id, status: atualizado.status, compradorIds, fornecedorId: atualizado.fornecedorId });
+    return atualizado;
   }
 
   /** DESPACHADO -> ENTREGUE (confirmacao simulada, sem logistica real) --
@@ -187,7 +220,9 @@ export class LotesService {
    * (fn_avaliacao_requer_entregue exige Lote ENTREGUE). */
   async entregar(id: string, atorId: string) {
     await this.exigirStatus(id, 'DESPACHADO');
-    return this.prisma.$transaction(async (tx) => {
+    let compradorIds: string[] = [];
+
+    const lote = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
       try {
         const lote = await tx.lote.update({ where: { id }, data: { status: 'ENTREGUE' } });
@@ -213,11 +248,15 @@ export class LotesService {
           dadosDepois: { status: lote.status, repasseId: repasse.id, valorTotal: repasse.valorTotal },
         });
 
+        compradorIds = [...new Set(pedidos.map((p) => p.compradorId))];
         return lote;
       } catch (err) {
         throw this.mapErro(err);
       }
     });
+
+    this.emitirEvento({ loteId: id, status: lote.status, compradorIds, fornecedorId: lote.fornecedorId });
+    return lote;
   }
 
   /** FECHADO -> CANCELADO (FORNECEDOR_NAO_DESPACHOU) -- fornecedor fechou
@@ -226,7 +265,9 @@ export class LotesService {
    * motivo especifico, ver enum MotivoCancelamento). */
   async marcarNaoDespachado(id: string, atorId: string) {
     await this.exigirStatus(id, 'FECHADO');
-    return this.prisma.$transaction(async (tx) => {
+    let compradorIds: string[] = [];
+
+    const lote = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
       try {
         const lote = await tx.lote.update({
@@ -248,11 +289,21 @@ export class LotesService {
           dadosDepois: { status: lote.status, motivoCancelamento: lote.motivoCancelamento },
         });
 
+        compradorIds = [...new Set(pedidos.map((p) => p.compradorId))];
         return lote;
       } catch (err) {
         throw this.mapErro(err);
       }
     });
+
+    this.emitirEvento({
+      loteId: id,
+      status: lote.status,
+      motivoCancelamento: lote.motivoCancelamento,
+      compradorIds,
+      fornecedorId: lote.fornecedorId,
+    });
+    return lote;
   }
 
   /** repasse_select_fornecedor (RLS) ja restringe ao proprio fornecedorId
@@ -288,6 +339,42 @@ export class LotesService {
         HttpStatus.CONFLICT,
       );
     }
+  }
+
+  /** E7 (SSE) -- compradores cujas IntencaoCompra casaram pra este lote
+   * (loteId setado por CasamentoService.criarLoteCandidato junto com
+   * CASADA), usado no momento CANDIDATO->ABERTO/CANCELADO: ainda nao
+   * existe PedidoLote nenhum, so essa e a forma de saber quem avisar. */
+  private async compradoresComIntencaoNoLote(tx: Prisma.TransactionClient, loteId: string): Promise<string[]> {
+    const linhas = await tx.intencaoCompra.findMany({
+      where: { loteId },
+      select: { compradorId: true },
+      distinct: ['compradorId'],
+    });
+    return linhas.map((l) => l.compradorId);
+  }
+
+  /** E7 (SSE) -- participantes de verdade (PedidoLote), usado em eventos
+   * pos-ABERTO (despachar/entregar/marcarNaoDespachado) -- a partir
+   * desse ponto quem aderiu e quem importa, nao mais quem so tinha
+   * intencao. */
+  private async compradoresParticipantes(tx: Prisma.TransactionClient, loteId: string): Promise<string[]> {
+    const linhas = await tx.pedidoLote.findMany({
+      where: { loteId },
+      select: { compradorId: true },
+      distinct: ['compradorId'],
+    });
+    return linhas.map((l) => l.compradorId);
+  }
+
+  private emitirEvento(params: {
+    loteId: string;
+    status: StatusLote;
+    motivoCancelamento?: string | null;
+    compradorIds: string[];
+    fornecedorId: string;
+  }): void {
+    this.eventos.emitir({ ...params, timestamp: new Date().toISOString() });
   }
 
   private mapErro(err: unknown): AppException {

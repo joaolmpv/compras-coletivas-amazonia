@@ -279,6 +279,20 @@ model IntencaoCompra {
   vigenciaFim DateTime
   status      StatusIntencaoCompra @default(ATIVA)
   createdAt   DateTime             @default(now())
+  // E7 (SSE): setado pelo job de casamento junto com status=CASADA --
+  // sem isso nao ha como saber quais compradores notificar quando o
+  // Lote correspondente vira ABERTO (ainda nao existe PedidoLote nesse
+  // momento, so depois da adesao). Nullable -- intencoes ATIVA/EXPIRADA
+  // nunca tem loteId.
+  loteId      String?
+  // onDelete/onUpdate explicitos: o default do Prisma pra relacao
+  // opcional e SetNull, mas a migration (20261211100000) usa RESTRICT --
+  // precisa bater exatamente, senao `migrate diff` ve uma divergencia
+  // (achado real, pego pelo proprio `migrate diff --exit-code` desta
+  // etapa).
+  lote        Lote?                @relation(fields: [loteId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([loteId])
 }
 
 model Lote {
@@ -313,6 +327,10 @@ model Lote {
   // fn_lote_sensivel_requer_documentacao (trigger, BEFORE INSERT).
   documentacaoSimulada Boolean           @default(false)
   documentoSimulado    DocumentoSimulado?
+  // E7 (SSE): intencoes que casaram pra este lote -- usado so pra achar
+  // quem notificar quando o lote vira ABERTO (nunca navegado pra outro
+  // fim, mesmo espirito de produtoFornecedor acima).
+  intencoesCasadas    IntencaoCompra[]
 }
 
 // E5: registro ficticio gerado pelo job de casamento pra lote de Produto

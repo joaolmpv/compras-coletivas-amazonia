@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, Post, UseGuards, UsePipes } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { DbRoleMeta } from '../common/db-role.decorator';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -13,12 +14,25 @@ import { RefreshSchema, type RefreshDto } from './dto/refresh.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { CurrentPrincipal, type Principal } from '../common/principal';
 
+// E7 (rate limiting) -- limite 'default' MAIS ESTRITO so nestas 4 rotas
+// (login, cadastro x2, refresh): sobrescreve o throttler 'default' (o
+// mesmo nome configurado globalmente em AppModule, nao um throttler
+// paralelo) so pra quem chama estas rotas especificas. Valores lidos do
+// .env a cada requisicao -- ver nota em AppModule/test/jest.setup.ts.
+const THROTTLE_AUTH = {
+  default: {
+    limit: () => Number(process.env.THROTTLE_AUTH_LIMIT ?? 10),
+    ttl: () => Number(process.env.THROTTLE_AUTH_TTL_MS ?? 60_000),
+  },
+};
+
 @Controller('auth')
 export class AuthController {
   constructor(@Inject(AuthService) private readonly auth: AuthService) {}
 
   @Post('cadastro/comprador')
   @DbRoleMeta('app_auth')
+  @Throttle(THROTTLE_AUTH)
   @UsePipes(new ZodValidationPipe(CadastroCompradorSchema))
   cadastrarComprador(@Body() dto: CadastroCompradorDto) {
     return this.auth.cadastrarComprador(dto);
@@ -26,6 +40,7 @@ export class AuthController {
 
   @Post('cadastro/fornecedor')
   @DbRoleMeta('app_auth')
+  @Throttle(THROTTLE_AUTH)
   @UsePipes(new ZodValidationPipe(CadastroFornecedorSchema))
   cadastrarFornecedor(@Body() dto: CadastroFornecedorDto) {
     return this.auth.cadastrarFornecedor(dto);
@@ -33,6 +48,7 @@ export class AuthController {
 
   @Post('login')
   @DbRoleMeta('app_auth')
+  @Throttle(THROTTLE_AUTH)
   @UsePipes(new ZodValidationPipe(LoginSchema))
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto);
@@ -40,6 +56,7 @@ export class AuthController {
 
   @Post('refresh')
   @DbRoleMeta('app_auth')
+  @Throttle(THROTTLE_AUTH)
   @UsePipes(new ZodValidationPipe(RefreshSchema))
   refresh(@Body() dto: RefreshDto) {
     return this.auth.refresh(dto.refreshToken);
