@@ -5,6 +5,13 @@
 > um resumo de memória do histórico do projeto. Onde algo não pôde ser
 > verificado diretamente (ex. conteúdo da monografia em si, que não está
 > neste repositório), isso é dito explicitamente em vez de assumido.
+>
+> **Atualização (11/12/2026 — PARTE 2, pedido explícito do usuário)**: os
+> itens 1 (E7) e 3 (corrida `aderir`/`fechar`) deste relatório foram
+> **resolvidos** depois de escrito — texto original mantido abaixo sem
+> edição (é o achado real, histórico), com uma nota de resolução no topo
+> de cada um. Ver `docs/e4-concorrencia.md` seção 4 (fix) e
+> `CLAUDE.md`/`DEVELOPMENT.md` (E7) pros detalhes e números completos.
 
 ## 0. O que já foi feito nesta fase (Passos 1–4)
 
@@ -29,6 +36,9 @@
   aprovação junto com o resto deste relatório (ver seção 3).
 
 ## 1. E7 (SSE e rate limiting): feito ou não?
+
+> ✅ **Resolvido em 11/12/2026** — ver `CLAUDE.md`/`DEVELOPMENT.md` seção
+> E7. Texto abaixo é o achado original (0%), mantido como registro.
 
 **Não feito. 0%.** Busca no código (`grep` por `EventSource`,
 `text/event-stream`, `@Sse(`, `throttl`, `rate.?limit`, e no
@@ -79,6 +89,11 @@ tipográfica) exigiria rodar os dois servidores e olhar de verdade. Se
 quiser isso antes da defesa, posso fazer numa próxima rodada.
 
 ## 3. Testes de concorrência do rateio e integridade transacional (E4)
+
+> ✅ **Achado corrigido em 11/12/2026** — `pg_advisory_xact_lock` por
+> `loteId` em `aderir()`/`fechar()`, 50/50 execuções sem órfão. Ver
+> `docs/e4-concorrencia.md` seção 4. Texto abaixo é o achado original,
+> mantido como registro.
 
 **Não existiam antes desta verificação.** Os testes de rateio/adesão até
 aqui (`lotes.e2e-spec.ts`, `adesao.service.spec.ts`) são sequenciais ou
@@ -236,21 +251,17 @@ e não sem already saber que precisa procurar em `CLAUDE.md`.
 2. **Dados de demonstração para a defesa** — sem isto, a defesa depende de
    popular o sistema ao vivo (risco alto de erro sob pressão de tempo) ou
    de rodar tudo com o banco vazio.
-3. **Corrigir (ou ao menos mitigar) a corrida `aderir`/`fechar`** (item 3)
-   — é a única divergência encontrada entre uma afirmação central da
-   monografia ("rateio auditável") e o comportamento real sob concorrência.
-   Mesmo uma mitigação simples (`SELECT ... FOR UPDATE` na linha do
-   `Lote` antes do snapshot em `fechar`, ou um `pg_advisory_xact_lock` por
-   `loteId`) resolveria.
+3. ~~**Corrigir (ou ao menos mitigar) a corrida `aderir`/`fechar`**~~ —
+   **✅ feito em 11/12/2026**: `pg_advisory_xact_lock` por `loteId`, 50/50
+   execuções sem órfão. Ver `docs/e4-concorrencia.md` seção 4.
 4. **Decidir a narrativa do OE1/OE4 na monografia** — confirmar que o
    texto não afirma que o algoritmo genético forma os lotes em produção
    (ele não), nem que a reputação é calculada ao vivo (não é) — ambos são
    experimentos validados, não funcionalidades integradas. Não é um bug de
    código, é um risco de a banca perguntar "mostra isso rodando" e não
    existir onde a monografia sugere que existe.
-5. **E7 (SSE + rate limiting)** — 0% feito; decidir se entra no escopo
-   final ou se a monografia deve declarar explicitamente como não feito
-   (como já foi feito honestamente com o resultado do OE1).
+5. ~~**E7 (SSE + rate limiting)**~~ — **✅ feito em 11/12/2026**, isolamento
+   e `429` testados com conexões HTTP reais.
 6. **Polimento visual** (loading/error states, destaque de rota ativa,
    tela admin) — importante pra impressão geral na defesa, mas nenhum
    destes é um bug de corretude.

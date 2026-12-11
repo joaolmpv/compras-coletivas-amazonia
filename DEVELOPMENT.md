@@ -24,10 +24,12 @@
 | OE4 — Reputação (sentimento local + 4 métricas + índice composto) | `feature/be-oe4-reputacao` | Pearson r=0,9428, test:rls 94/94 |
 | D1 — Deploy no Supabase (+ 3 achados reais de permissão corrigidos) | `feature/d1-deploy` | test:rls 94/94 contra o Supabase |
 | E6 — Auditoria (hash encadeado via SECURITY DEFINER, + 3 bugs reais corrigidos) | `feature/be-e6-auditoria` | test:rls 100/100 (local + Supabase) |
+| E4 — fix: corrida aderir/fechar deixava PedidoLote sem rateio | `feature/be-e4-rateio-fix` | 50/50 execuções sem órfão |
+| E7 — SSE (status de lote) + rate limiting (`@nestjs/throttler`) | `feature/be-e7-sse` | test:rls 103/103 (local), e2e com conexões HTTP reais |
 
 ### 🔄 Em andamento
 
-Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos), o backend está deployado num projeto Supabase real e auditado (E6). Próxima etapa (E7, ou polimento visual) aguarda decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
+Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos), o backend está deployado num projeto Supabase real, auditado (E6) e com SSE/rate limiting (E7). Próxima etapa: polimento visual, aguardando decisão do usuário. Prazo de código funcional: 09/12/2026 (já passou — trabalho continuou em 11/12/2026 por pedido explícito do usuário).
 
 ### E4 — O que já foi feito
 **Correção em 25/11/2026**: a versão anterior deste arquivo (23/11) listava RlsInterceptor fail-closed/app_admin e RLS em HubLogistico como pendentes — já estavam commitados (`55e08dc`, `4e70485`) antes mesmo da revisão que gerou aquela versão.
@@ -117,7 +119,18 @@ Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avalia
 - Verificado contra tráfego HTTP real e concorrente (e2e rodando de verdade): `verificarCadeia` devolveu `integra: true` nas 155 linhas geradas
 - `test:rls`: 94 → 100 casos (24a–24f), local e Supabase
 
-**F1, E5, OE1 v4, F2, F3, OE4, D1 e E6 encerrados — os 4 OEs do TCC com critério avaliado, backend deployado num Supabase real e auditado.** Próxima etapa: E7 (SSE/rate limiting), ou polimento visual — aguardando decisão do usuário. Prazo de código funcional: 09/12/2026 (hoje).
+### Fix — corrida aderir/fechar no rateio (branch `feature/be-e4-rateio-fix`, 11/12/2026)
+- Achado real documentado em `docs/e4-concorrencia.md`: `LotesService.fechar` lia `pedidosLote` 1x no início da própria transação, sem travar nada antes — sob `READ COMMITTED`, um `aderir()` concorrente podia passar pelo trigger (via status ainda `ABERTO`) e criar um `PedidoLote` que esse snapshot nunca via. Resultado pré-fix (4 execuções manuais): 2-3 de 8 `PedidoLote` aceitos (`201`) ficavam com `costShare` null e sem `Pagamento`, pra sempre
+- Fix: `pg_advisory_xact_lock(hashtext(loteId))` como primeira linha de `aderir()` e logo após `SET LOCAL ROLE app_service` em `fechar()` — sem migration nova (função core do Postgres, `EXECUTE` é `PUBLIC` por padrão)
+- Teste de regressão repetiu o cenário 50 vezes: **400/400 adesões aceitas, 50/50 fechamentos, 0 órfãos**, antes/depois documentado em `docs/e4-concorrencia.md`
+
+### E7 — SSE + Rate limiting (branch `feature/be-e7-sse`, 11/12/2026)
+- SSE (`GET /eventos/lotes/comprador`, `GET /eventos/lotes/fornecedor`): resolve a lacuna "comprador não é avisado quando o job de casamento abre um lote" — `IntencaoCompra` ganhou `loteId` (migration `20261211100000`, setado por `CasamentoService` junto com `CASADA`), usado pra notificar no momento `CANDIDATO→ABERTO`, antes de existir qualquer `PedidoLote`
+- `EventosLoteService` (barramento em memória, RxJS `Subject`, singleton) filtra por identidade **no servidor**, antes de qualquer escrita no stream do cliente — isolamento comprovado com 2 conexões HTTP reais (`test/eventos-sse.e2e-spec.ts`, servidor numa porta real, não `supertest.buffer()`)
+- Rate limiting (`@nestjs/throttler`): limite `'default'` global + override mais estrito (`@Throttle`) em login/cadastro/refresh — valores lidos do `.env` a cada requisição (não fixos na decoração); `test/jest.setup.ts` afrouxa os limites pro resto do e2e, `test/rate-limiting.e2e-spec.ts` reaperta de propósito e confirma o `429` real nas duas camadas
+- `test:rls`: 100 → 103 casos (25a–25c); 275 unit + 103 test:rls + 105 e2e passando
+
+**F1, E5, OE1 v4, F2, F3, OE4, D1, E6 e E7 encerrados — os 4 OEs do TCC com critério avaliado, backend deployado num Supabase real, auditado e com SSE/rate limiting.** Próxima etapa: polimento visual, ou aguardando decisão do usuário. Prazo de código funcional era 09/12/2026 — trabalho continuou em 11/12/2026 por pedido explícito.
 
 ---
 
@@ -240,9 +253,10 @@ Nenhuma etapa em andamento agora — os 4 OEs do TCC estão com critério avalia
 2. ✅ Endpoint de verificação de integridade (admin): `GET /admin/auditoria/verificar`
 3. ✅ 3 bugs reais de timezone/precisão/concorrência corrigidos e verificados sob carga concorrente real — ver `docs/e6-auditoria.md`
 
-#### E7 — SSE + Rate limiting (branch: `feature/be-e7-sse`)
-1. SSE para notificação de mudança de status do lote
-2. Rate limiting por IP e por usuário nas rotas públicas
+#### E7 — SSE + Rate limiting (branch: `feature/be-e7-sse`) ✅ concluído (11/12/2026)
+1. ✅ SSE para notificação de mudança de status do lote (comprador/fornecedor), incluindo a descoberta do `ABERTO` via intenção casada
+2. ✅ Rate limiting (`@nestjs/throttler`): limite global + mais estrito em login/cadastro/refresh
+3. ✅ Isolamento testado com 2 conexões HTTP reais; `429` testado de verdade nas duas camadas
 
 ---
 
@@ -310,4 +324,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py
 
 ---
 
-*Última atualização: 09/12/2026 — E6 (auditoria) concluído: hash encadeado via `fn_registrar_auditoria` (SECURITY DEFINER), 3 bugs reais de timezone/precisão/concorrência corrigidos e verificados com e2e real sob carga concorrente (ver docs/e6-auditoria.md). D1 (deploy no Supabase) também concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E7 (SSE/rate limiting), ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
+*Última atualização: 11/12/2026 — E7 (SSE + rate limiting) concluído, com isolamento e 429 testados de verdade (conexões HTTP reais). Bug real de concorrência no rateio (E4) corrigido: `pg_advisory_xact_lock` por `loteId` fecha a corrida `aderir`/`fechar` (50/50 execuções sem órfão, ver docs/e4-concorrencia.md). E6 (auditoria) e D1 (deploy no Supabase) também concluídos. Os 4 OEs do TCC têm critério avaliado. Próxima etapa: polimento visual, aguardando decisão do usuário — prazo de código funcional era 09/12/2026*

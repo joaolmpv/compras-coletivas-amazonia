@@ -148,7 +148,7 @@ O limiar de fechamento de lote é variável de decisão do AG por segmento (rota
 
 **Pendente na E5:** nenhum item do roadmap original ficou pendente — escopo ampliado a pedido do usuário (28/11/2026) já concluído. Escrow completo (`FECHADO`/`DESPACHADO`/`ENTREGUE`, `Pagamento`/`Repasse` reais) ficou fora do escopo deste job — implementado depois, como pré-requisito do F3 (ver seção 10 e o bloco F3 abaixo).
 
-Próxima etapa: E7 (SSE/rate limiting) ou polimento visual — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Deploy (D1) e auditoria (E6) concluídos.
+Próxima etapa: polimento visual, ou aguardando decisão do usuário — ver roadmap seção 7, semana 3. Os 4 OEs do TCC estão com critério avaliado (OE1 honesto-negativo; OE2/OE3/OE4 atingidos). Deploy (D1), auditoria (E6) e SSE/rate limiting (E7) concluídos.
 
 ### ✅ E6 — Auditoria (branch: `feature/be-e6-auditoria`) — ver `docs/e6-auditoria.md` pro histórico completo
 - Resolve a pergunta em aberto desde a E1 (`design-backend.md` seção 12): hash encadeado calculado por `fn_registrar_auditoria` (`SECURITY DEFINER`, dono `app_definer`) — `app_service`/`app_auth` só ganham `EXECUTE`, nunca `SELECT`/`INSERT` direto em `LogAuditoria`; `app_admin` ganha `SELECT` direto (D-E)
@@ -306,9 +306,11 @@ Próxima etapa: E7 (SSE/rate limiting) ou polimento visual — ver roadmap seç�
 - Endpoint de verificação de integridade (admin): `GET /admin/auditoria/verificar`
 - 3 bugs reais de cálculo/ordenação do hash corrigidos (timezone, precisão, concorrência) — ver `docs/e6-auditoria.md` seção 2
 
-**E7 — SSE + Rate limiting** (branch: `feature/be-e7-sse`)
-- SSE para notificação de mudança de status do lote (comprador/fornecedor)
-- Rate limiting por IP e por usuário nas rotas públicas
+**E7 — SSE + Rate limiting** ✅ concluído (branch: `feature/be-e7-sse`, 11/12/2026)
+- SSE (`GET /eventos/lotes/comprador`, `GET /eventos/lotes/fornecedor`): notifica mudança de status do lote, incluindo o momento `CANDIDATO→ABERTO` pro(s) comprador(es) cuja intenção casou (lacuna resolvida — `IntencaoCompra.loteId`, migration `20261211100000`, setado por `CasamentoService`)
+- Barramento em memória (`EventosLoteService`, RxJS `Subject`), filtragem por identidade **no servidor** antes de qualquer escrita no stream — isolamento testado com 2 conexões HTTP reais (`test/eventos-sse.e2e-spec.ts`): quem não tem intenção/participação no lote nunca recebe o evento
+- Rate limiting (`@nestjs/throttler`): limite global + limite mais estrito (`@Throttle`) em login/cadastro/refresh, valores lidos do `.env` a cada requisição — `test/rate-limiting.e2e-spec.ts` confirma o `429` real nas duas camadas
+- `test:rls`: 100 → 103 casos (25a–25c); 275 unit + 103 test:rls + 105 e2e passando
 
 ---
 
@@ -381,7 +383,8 @@ docs/
 - Casos 22a–22g: escrow (fechar/despachar/entregar/marcarNaoDespachado, F3) — `app_service` grava `totalCost`/`costShare`/`dispatchDate`, trigger rejeita transição invalida, `avaliacao_select_publico`
 - Casos 23a–23f: reputação (OE4) — `app_service` grava `reputationScore`/`sentimentScore`; `app_fornecedor` restrito a `Fornecedor.name`
 - Casos 24a–24f: `fn_registrar_auditoria` (E6) — só `app_service`/`app_auth` tem `EXECUTE`; hash encadeia corretamente; `app_admin` lê `LogAuditoria` direto; `app_service` sem `SELECT` direto na tabela
-- Total atual: **100/100 passando** (`rls-isolation.sql`, local e Supabase) + todos os casos de `rls-app-backend.sql`
+- Casos 25a–25c: `IntencaoCompra.loteId` (E7) — `app_service` grava; `app_comprador`/`app_fornecedor` sem `UPDATE` nenhum em `IntencaoCompra`
+- Total atual: **103/103 passando** (`rls-isolation.sql`, local) + todos os casos de `rls-app-backend.sql`
 - Próximos casos: conforme entidades novas das próximas etapas
 
 ### Cobertura mínima
@@ -394,6 +397,7 @@ docs/
 | casamento (E5) | 70% (atual: ~91%) |
 | reputacao (OE4) | 70% |
 | auditoria (E6) | 70% (atual: 80%) |
+| eventos (E7) | 70% (atual: ~80%) |
 
 ---
 
@@ -404,7 +408,7 @@ docs/
 | ~~Hash encadeado em LogAuditoria (quem calcula?)~~ — **resolvido em 09/12/2026**: `fn_registrar_auditoria` (`SECURITY DEFINER`), opção B das 3 propostas em `design-backend.md` — ver `docs/e6-auditoria.md` | — |
 | `Avaliacao.sentimentScore`: app_service sem grant | OE4 |
 | ~~`Lote.totalQuantidade` nunca mantido / capacidade do hub nunca checada~~ — **resolvido em 28/11/2026**: `CasamentoService` (E5) seta `totalQuantidade` na criação e respeita `HubLogistico.capacityM3` na seleção de candidatos (prioriza por reputação do fornecedor, depois menor desperdício) | — |
-| Descoberta de lote `ABERTO` pelo comprador (catálogo/listagem) — `aderir`/`breakdown` hoje exigem saber o id de antemão; sem notificação ainda. O job de casamento (E5) cria o `CANDIDATO`, mas não notifica ninguém | E7 (SSE) |
+| ~~Descoberta de lote `ABERTO` pelo comprador — sem notificação~~ — **resolvido em 11/12/2026**: SSE (`GET /eventos/lotes/comprador`) notifica no momento `CANDIDATO→ABERTO`, via `IntencaoCompra.loteId` — ver seção 5 (E7) | — |
 | ~~Escrow completo (`Lote` ganhar `FECHADO`/`DESPACHADO`/`ENTREGUE`; `Pagamento`/`Repasse` criados de verdade)~~ — **resolvido em 05/12/2026**: implementado como pré-requisito do F3 (`LotesService.fechar/despachar/entregar/marcarNaoDespachado`, migration `20261204120000`). Simulado (sem logística real) — `Pagamento` nasce no **fechamento** (quando `costShare` é finalmente conhecido), não na adesão como a decisão de 26/11 sugeria literalmente — ajuste explícito, aprovado antes de implementar | — |
 | `PERECIVEL_JANELA_DIAS` (7), `ALTO_VALOR_FATOR_QUANTIDADE_MINIMA` (2) e `REPUTACAO_PREFERENCIAL_MINIMA` (4) são constantes fixas em `src/casamento/casamento.constants.ts` (decisão explícita do usuário em 28/11/2026: configuráveis no código, não no banco) — sem painel/endpoint pra ajustar em runtime | — |
 | Acréscimos ao TCC: resultados v4, concorrência E4, usabilidade OE3, Pearson OE4 | Preencher após experimentos |
@@ -440,4 +444,4 @@ cd services/optimizer && .venv/bin/python experimento_v4_1.py   # rodar experime
 
 ---
 
-*Última atualização: 09/12/2026 — E6 (auditoria) concluído: hash encadeado via `fn_registrar_auditoria` (SECURITY DEFINER), 3 bugs reais de timezone/precisão/concorrência corrigidos e verificados com e2e real sob carga concorrente (ver docs/e6-auditoria.md). D1 (deploy no Supabase) também concluído, incluindo 3 achados reais de permissão corrigidos (ver docs/deploy-supabase.md). Os 4 OEs do TCC têm critério avaliado e o backend está rodando num projeto Supabase real. Próxima etapa: E7 (SSE/rate limiting) ou polimento visual, aguardando decisão do usuário — prazo de código funcional é hoje*
+*Última atualização: 11/12/2026 — E7 (SSE + rate limiting) concluído: notificação de mudança de status do lote (resolve a lacuna de descoberta pelo comprador) e `@nestjs/throttler` com limite mais estrito em login/cadastro/refresh, ambos testados de verdade (e2e com conexões HTTP reais). Bug real de concorrência corrigido no rateio (E4): `PedidoLote` podia ficar aceito sem `costShare`/`Pagamento` na corrida entre `aderir` e `fechar` — `pg_advisory_xact_lock` por `loteId` fecha a janela, 50/50 execuções sem órfão (ver docs/e4-concorrencia.md). E6 (auditoria) e D1 (deploy no Supabase) também concluídos. Os 4 OEs do TCC têm critério avaliado. Próxima etapa: polimento visual, aguardando decisão do usuário — prazo de código funcional era 09/12/2026*
