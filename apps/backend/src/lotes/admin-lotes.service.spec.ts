@@ -3,9 +3,10 @@ import { DbContextService } from '../common/db-context.service';
 
 function buildTxMock() {
   return {
-    lote: { findUnique: jest.fn() },
+    lote: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     pagamento: { findMany: jest.fn() },
     repasse: { findUnique: jest.fn() },
+    fornecedor: { findMany: jest.fn() },
   };
 }
 
@@ -18,6 +19,59 @@ describe('AdminLotesService', () => {
     const dbContext = new DbContextService();
     dbContext.tx = tx as never;
     service = new AdminLotesService(dbContext);
+  });
+
+  describe('listar', () => {
+    it('pagina todos os lotes (qualquer fornecedor, D-E) com o nome do fornecedor anexado por fora (join em TS)', async () => {
+      tx.lote.findMany.mockResolvedValue([
+        { id: 'l1', fornecedorId: 'f1', status: 'ABERTO', produto: { name: 'Produto X' }, hub: { name: 'Hub X' } },
+        { id: 'l2', fornecedorId: 'f2', status: 'CANDIDATO', produto: { name: 'Produto Y' }, hub: { name: 'Hub Y' } },
+      ]);
+      tx.lote.count.mockResolvedValue(2);
+      tx.fornecedor.findMany.mockResolvedValue([
+        { id: 'f1', name: 'Fornecedor A', reputationScore: 4.5 },
+        { id: 'f2', name: 'Fornecedor B', reputationScore: null },
+      ]);
+
+      const resultado = await service.listar({ page: 1, pageSize: 20 });
+
+      expect(tx.fornecedor.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: ['f1', 'f2'] } } }),
+      );
+      expect(resultado).toEqual({
+        items: [
+          {
+            id: 'l1',
+            fornecedorId: 'f1',
+            status: 'ABERTO',
+            produto: { name: 'Produto X' },
+            hub: { name: 'Hub X' },
+            fornecedor: { id: 'f1', name: 'Fornecedor A', reputationScore: 4.5 },
+          },
+          {
+            id: 'l2',
+            fornecedorId: 'f2',
+            status: 'CANDIDATO',
+            produto: { name: 'Produto Y' },
+            hub: { name: 'Hub Y' },
+            fornecedor: { id: 'f2', name: 'Fornecedor B', reputationScore: null },
+          },
+        ],
+        page: 1,
+        pageSize: 20,
+        total: 2,
+      });
+    });
+
+    it('fornecedor fica null se por algum motivo nao for encontrado (nunca quebra a listagem)', async () => {
+      tx.lote.findMany.mockResolvedValue([{ id: 'l1', fornecedorId: 'f-orfao', status: 'ABERTO' }]);
+      tx.lote.count.mockResolvedValue(1);
+      tx.fornecedor.findMany.mockResolvedValue([]);
+
+      const resultado = await service.listar({ page: 1, pageSize: 20 });
+
+      expect((resultado.items[0] as { fornecedor: unknown }).fornecedor).toBeNull();
+    });
   });
 
   it('rejeita com RECURSO_NAO_ENCONTRADO quando o lote nao existe', async () => {

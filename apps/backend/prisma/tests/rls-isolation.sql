@@ -64,6 +64,9 @@
 --  25. IntencaoCompra.loteId (E7, SSE): app_service grava (mesmo padrao
 --      de "status"); app_comprador/app_fornecedor continuam sem UPDATE
 --      nenhum em IntencaoCompra (coluna nova nao abriu brecha).
+--  26. Tela admin (PARTE 3, frontend): app_admin ganha SELECT em
+--      Fornecedor e HubLogistico (precisava mostrar nome na lista de
+--      lotes) -- confirma que o GRANT/policy novos funcionam.
 
 BEGIN;
 
@@ -1649,6 +1652,22 @@ BEGIN
   END;
   RESET ROLE;
   PERFORM pg_temp.registrar('caso 25c: app_fornecedor sem UPDATE em IntencaoCompra.loteId', bloqueado);
+END
+$$;
+
+-- --- Caso 26: app_admin le Fornecedor/HubLogistico (tela admin) ------------
+
+DO $$
+DECLARE
+  cnt int;
+BEGIN
+  SET LOCAL ROLE app_admin;
+  SELECT count(*) INTO cnt FROM "Fornecedor" WHERE id = 'test_fornecedor_1';
+  PERFORM pg_temp.registrar('caso 26a: app_admin SELECT em Fornecedor funciona', cnt = 1);
+
+  SELECT count(*) INTO cnt FROM "HubLogistico" WHERE id = 'test_hub_1';
+  PERFORM pg_temp.registrar('caso 26b: app_admin SELECT em HubLogistico funciona', cnt = 1);
+  RESET ROLE;
 END
 $$;
 

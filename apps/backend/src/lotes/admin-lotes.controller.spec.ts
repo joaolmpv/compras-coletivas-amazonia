@@ -7,11 +7,18 @@ describe('AdminLotesController', () => {
 
   beforeEach(() => {
     adminLotes = {
+      listar: jest.fn().mockResolvedValue({ items: [], page: 1, pageSize: 20, total: 0 }),
       breakdown: jest.fn().mockResolvedValue({ loteId: 'l1' }),
       pagamentos: jest.fn().mockResolvedValue([{ id: 'pg1' }]),
       repasse: jest.fn().mockResolvedValue({ id: 'r1' }),
     };
     controller = new AdminLotesController(adminLotes as unknown as AdminLotesService);
+  });
+
+  it('listar delega ao service com a query', async () => {
+    const query = { page: 1, pageSize: 20 };
+    await controller.listar(query);
+    expect(adminLotes.listar).toHaveBeenCalledWith(query);
   });
 
   it('breakdown delega ao service', async () => {
