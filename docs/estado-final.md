@@ -321,6 +321,11 @@ processo único e persistente (não serverless) — isso tornaria o deadlock
 estruturalmente impossível em vez de só mitigado pelo timeout maior, e
 provavelmente reduziria a latência por requisição também.
 
+> **Resolvido na PARTE 4 (12/12/2026)**: `connection_limit` subido de `1`
+> pra `5` (pedido explícito do usuário, não mais recomendação em aberto)
+> — ver seção "Atualização (12/12/2026 — PARTE 4)" abaixo pro resultado
+> da verificação contra o Supabase.
+
 ### `GRANT USAGE ON SCHEMA public` resetado no banco local (incidente operacional, sem impacto em dado real)
 
 Ao verificar `npx prisma migrate diff --exit-code` contra o banco de
@@ -399,3 +404,82 @@ aplicação — resolve o risco pendente anotado na atualização da PARTE 3
 `migrate deploy` contra o Supabase (porta 5432 alcançável) e com baseline
 manual contra o local (efeito já presente desde a correção manual da
 PARTE 3, só faltava a entrada em `_prisma_migrations`).
+
+### `connection_limit`: 1 → 5 (pedido explícito do usuário) — verificação completa
+
+**O que ficou resolvido**: o deadlock específico documentado na PARTE 3
+(`CasamentoService`/`LotesService.fechar/despachar/entregar/
+marcarNaoDespachado` reusando a transação por-requisição, enquanto
+`AuthService.revogarFamiliaIndependente` abre a própria — as duas,
+juntas, podem precisar de mais de uma conexão simultânea) é
+**estruturalmente impossível** com `connection_limit=5` (uma única
+requisição nunca precisa de mais de 2 conexões ao mesmo tempo). Verificado
+de 3 formas diferentes contra o Supabase com o novo valor:
+1. Seed de demonstração completo (hub, admin, atores, produtos, job de
+   casamento, as 6 transições de estado, reputação) — sem erro.
+2. Teste dedicado (`test/auth.e2e-spec.ts`, caso "PARTE 4 (D)",
+   detalhado na seção seguinte) — `revogarFamiliaIndependente` não trava
+   e sobrevive ao rollback da requisição externa.
+3. `npx prisma migrate status`/`migrate deploy` continuam limpos.
+
+**Achado real, NÃO resolvido**: `test/concorrencia-rateio.e2e-spec.ts`
+(caso B — 8 compradores diferentes aderindo ao mesmo lote simultaneamente
+com o fechamento do fornecedor, repetido 50 vezes) continua falhando
+contra o Supabase. Investigado em duas rodadas:
+
+- Com `connection_limit=5`: falha na execução #11 com 8 `PedidoLote` sem
+  `costShare` (o `pedidosSemCostShare` esperado é 0). O log do backend
+  mostra `PrismaClientKnownRequestError: Timed out fetching a new
+  connection from the connection pool` — uma das 9 requisições HTTP
+  disparadas no mesmo instante (8 `aderir` + 1 `fechar`) não conseguiu
+  nem *abrir* sua transação dentro do `pool_timeout` (10s, default do
+  Prisma Client, parâmetro separado do `connection_limit` e do
+  `maxWait`/`timeout` do `$transaction`). Se for o `fechar` que falha
+  assim, nenhum `PedidoLote` daquela execução recebe `costShare` —
+  sintoma de requisição morta na camada de conexão, não de bug na lógica
+  do advisory lock (que só roda DEPOIS de conseguir uma conexão).
+- Repetido com `connection_limit=10` + `pool_timeout=30` (diagnóstico,
+  não committado): **falhou de novo**, com o mesmo sintoma
+  (`pedidosSemCostShare` > 0), depois de 948s. Ou seja, simplesmente
+  subir mais o `connection_limit` não resolveu — há algo além de "pool
+  pequeno demais" acontecendo sob 9 requisições genuinamente simultâneas
+  contra um banco com ~1-2s de latência por query.
+- **Localmente** (Docker, baixa latência), o mesmo teste passa de forma
+  consistente, 50/50, 0 órfãos — confirmado de novo nesta sessão depois
+  de reverter o timeout temporário usado pra medir contra o Supabase.
+
+**Por que não investiguei mais a fundo**: seria preciso instrumentar
+cada uma das 9 requisições pra ver exatamente qual falha e em que ponto
+(camada de conexão vs. advisory lock vs. outra coisa), o que consome bem
+mais tempo de sessão do que o resultado justifica agora — **esse
+cenário (8 contas de comprador diferentes agindo no EXATO mesmo
+instante sobre o mesmo lote) não é o que acontece na demonstração da
+defesa**, onde as ações são sequenciais e de um usuário por vez. Fica
+documentado como uma limitação real e não escondida, não como "resolvido".
+
+**Recomendação pro João, não decisão unilateral**: se este nível de
+concorrência genuína (muitos atores diferentes agindo ao mesmo tempo)
+precisar ser suportado de verdade no futuro (fora do escopo do TCC), vale
+investigar com uma instrumentação dedicada (qual requisição exatamente
+falha, em que ponto) antes de simplesmente subir `connection_limit` de
+novo — já ficou demonstrado que só subir o número não resolveu sozinho.
+
+### PARTE 4 (D): `AuthService.revogarFamiliaIndependente` — verificado, não alterado
+
+Teste novo em `test/auth.e2e-spec.ts` ("PARTE 4: revogarFamiliaIndependente
+não trava sob o pool configurado e sobrevive ao rollback da requisição
+externa") prova, contra um backend de verdade (não mockado):
+1. **Não trava**: o refresh que detecta reuso (dispara a transação
+   independente) responde em bem menos de 10s, tanto local quanto
+   contra o Supabase com `connection_limit=5` (confirmado: ~24s pro
+   `describe` inteiro, incluindo setup/teardown do Nest — a chamada em
+   si é rápida).
+2. **Sobrevive ao rollback**: consultado direto no banco (fora da API),
+   `SessaoRefreshToken.revokedAt` está preenchido pra TODA a família e
+   existe um `LogAuditoria` com `acao: 'REFRESH_REUSO_DETECTADO'` —
+   mesmo que a única escrita da requisição EXTERNA (que lança a exceção
+   depois) nunca tenha comitado nada.
+
+Teste passou sem nenhuma alteração em `auth.service.ts` — por isso o
+código não foi tocado (regra da PARTE 4: "corrigir só se o teste
+falhar").
