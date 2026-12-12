@@ -360,3 +360,42 @@ estado pronto pra mostrar na tela), mas significa que o passo
 "fechamento" do roteiro de demonstração (`docs/roteiro-demo.md`) não é
 clicável — documentado explicitamente lá, pra não ser descoberto ao vivo
 durante o ensaio.
+
+---
+
+## Atualização (12/12/2026 — PARTE 4)
+
+### Segunda consequência real do `migrate diff --shadow-database-url` apontado pro banco local (incidente da PARTE 3)
+
+Ao versionar o `GRANT USAGE ON SCHEMA public` (item B da PARTE 4) e tentar
+aplicá-lo localmente via `prisma migrate deploy`/`migrate dev`, descobri
+que a tabela `_prisma_migrations` **não existia mais** no banco local —
+`migrate dev` chegou a propor `migrate reset` (recusado, regra #2 nunca
+violada). Causa: o replay de histórico que o `migrate diff` faz pra
+reconstruir o estado "from" dentro do shadow database (quando o shadow é
+o próprio banco de destino, como fiz por engano na PARTE 3) reexecuta o
+SQL de cada migration diretamente, sem passar pelo mecanismo normal de
+"deploy" — por isso as tabelas/grants/triggers voltaram (consistente com
+`migrate diff --exit-code = 0` e os 105/105 `test:rls` de então), mas
+`_prisma_migrations` nunca foi recriada.
+
+**Corrigido sem reset** — baseline manual, sem reexecutar SQL nenhum
+(o schema já estava correto): `npx prisma migrate resolve --applied
+<nome>` pra cada uma das 50 migrations, em ordem cronológica, contra o
+banco local. `migrate status` voltou a `"Database schema is up to
+date!"`; `test:rls` confirmado em 105/105 depois. Nenhum dado de produção
+foi afetado (Supabase nunca usou o banco local como shadow).
+
+**Lição fixada**: `--shadow-database-url` **nunca** deve apontar pro
+banco de destino real, nem local nem remoto — sempre um banco
+descartável criado só pra aquele comando e destruído no final (ver o
+procedimento seguro já usado depois disso nesta mesma sessão).
+
+### Migration `20261212110000_grant_schema_usage`
+
+Versiona o `GRANT USAGE ON SCHEMA public` pra todos os roles de
+aplicação — resolve o risco pendente anotado na atualização da PARTE 3
+("esse grant continua fora de controle de versão"). Aplicada com
+`migrate deploy` contra o Supabase (porta 5432 alcançável) e com baseline
+manual contra o local (efeito já presente desde a correção manual da
+PARTE 3, só faltava a entrada em `_prisma_migrations`).
