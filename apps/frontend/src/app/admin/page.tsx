@@ -2,6 +2,7 @@ import { exigirSessao } from "@/lib/auth/session";
 import { listarLotesAdmin } from "@/lib/admin";
 import { listarFornecedores } from "@/lib/catalogo";
 import { VerificarAuditoriaButton } from "@/components/admin/verificar-auditoria-button";
+import { ExecutarCasamentoButton } from "@/components/admin/executar-casamento-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { STATUS_LOTE_LABEL } from "@/lib/lote-labels";
 
@@ -29,6 +30,7 @@ export default async function AdminPage() {
         </p>
       </div>
 
+      <ExecutarCasamentoButton />
       <VerificarAuditoriaButton />
 
       <section className="flex flex-col gap-3">
