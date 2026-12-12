@@ -168,3 +168,36 @@ export interface AvaliacaoPublica {
 export interface ListaAvaliacoesPublica extends Paginado<AvaliacaoPublica> {
   mediaRating: number | null;
 }
+
+/** Forma devolvida por GET /admin/lotes (ver AdminLotesService.listar) --
+ * so a tela admin usa isto, D-E: sem anonimizacao, qualquer fornecedor. */
+export interface AdminLote extends Lote {
+  produto: Pick<Produto, "name" | "unidadeComercial">;
+  hub: Pick<HubLogistico, "name" | "city">;
+  fornecedor: Pick<Fornecedor, "id" | "name" | "reputationScore"> | null;
+}
+
+/** Forma devolvida por GET /admin/auditoria/verificar (AuditoriaService.
+ * verificarCadeia, E6). */
+export interface ResultadoVerificacaoAuditoria {
+  totalLinhas: number;
+  integra: boolean;
+  primeiraQuebraId: string | null;
+  detalhe: string | null;
+}
+
+/** E7 -- payload de cada evento SSE (EventosLoteService.EventoLote no
+ * backend). compradorIds nunca chega aqui de verdade pro comprador olhar
+ * a lista inteira -- o filtro por identidade ja aconteceu no servidor
+ * (EventosLoteService), isto so reflete o shape do que É escrito no
+ * stream. */
+export interface EventoLote {
+  loteId: string;
+  status: StatusLote;
+  // Omitido no JSON (nao null) quando o evento nao e de cancelamento --
+  // o backend so inclui a chave quando o campo e passado explicitamente.
+  motivoCancelamento?: MotivoCancelamento | null;
+  compradorIds: string[];
+  fornecedorId: string;
+  timestamp: string;
+}

@@ -1,143 +1,216 @@
-<p align="center">
-  <img src="https://readme-typing-svg.demolab.com/?lines=Compra+Coletiva+B2B;Combatendo+o+%22Custo+Norte%22;Otimiza%C3%A7%C3%A3o+gen%C3%A9tica+de+frete&font=Fira%20Code&center=true&width=520&height=45&color=0ea5e9&vCenter=true&pause=1200&size=20" alt="Compra Coletiva B2B" />
-</p>
+<h1 align="center">Compra Coletiva B2B — Logística Amazônica</h1>
+<p align="center">TCC2 (UFJ) — João de Lima Paiva · Orientador: Prof. Me. Thomaz F. S. Arnizant · Defesa: dezembro/2026</p>
 
-<h1 align="center">🚢 Compra Coletiva B2B — Logística Amazônica</h1>
-<p align="center">TCC (UFJ) — otimização de frete e reputação por IA para o comércio B2B da Região Norte</p>
+> Plataforma full-stack funcional (não um produto em produção) para defesa de TCC:
+> compra coletiva B2B para empreendedores da Amazônia Legal, com otimização de rotas
+> de frete, banco de dados multi-ator auditável e reputação por análise de sentimento.
+> Dados e cenários são simulados; os experimentos (OE1/OE4) são reproduzíveis — ver
+> seção [Experimentos](#experimentos-oe1-e-oe4).
 
-<p align="center">
-  <img alt="Next.js" height="36" title="Next.js" src="https://raw.githubusercontent.com/devicons/devicon/master/icons/nextjs/nextjs-original.svg" />
-  <img alt="NestJS" height="36" title="NestJS" src="https://raw.githubusercontent.com/devicons/devicon/master/icons/nestjs/nestjs-original.svg" />
-  <img alt="PostgreSQL" height="36" title="PostgreSQL" src="https://raw.githubusercontent.com/devicons/devicon/master/icons/postgresql/postgresql-original.svg" />
-  <img alt="Prisma" height="36" title="Prisma" src="https://raw.githubusercontent.com/devicons/devicon/master/icons/prisma/prisma-original.svg" />
-  <img alt="Python" height="36" title="Python (otimização)" src="https://raw.githubusercontent.com/devicons/devicon/master/icons/python/python-original.svg" />
-</p>
+## O problema
 
-> Status: em desenvolvimento (TCC 2, entrega dez/2026). Este repositório documenta o problema, a arquitetura proposta e reúne os módulos já implementados do protótipo — sem inflar o que ainda está no cronograma.
+A Região Norte do Brasil sofre com o chamado **"Custo Norte"**: isolamento geográfico
+e fragmentação logística (forte dependência de transporte fluvial e aéreo) encarecem
+o frete de pequenos empreendedores, que não têm escala para negociar condições
+melhores sozinhos. Soluções informais de rateio de frete existem, mas sem otimização,
+transparência ou um histórico de reputação confiável entre as partes.
 
-## 📸 Protótipo em ação
+## A solução
 
-<p align="center">
-  <img src="./docs/screenshots/otimizacao-resultado.png" alt="Gráfico comparando o custo de frete sem compra coletiva com o custo otimizado pelo algoritmo genético, mostrando 74.8% de economia estimada" width="600" />
-</p>
+Compradores registram intenção de compra por produto × hub; fornecedores declaram
+disponibilidade. Um job de casamento consolida essas intenções em lotes compartilhados
+de frete; o fornecedor confirma; os compradores aderem; o rateio do custo é calculado
+de forma transparente e auditável; ao final, avaliações alimentam um índice de
+reputação do fornecedor.
 
-<p align="center"><i>Ainda não há interface (OE3, planejado para out/2026) — este é o resultado real de uma execução do módulo de otimização (OE1), gerado por <a href="./optimization/plot_result.py"><code>plot_result.py</code></a>. Assim que o frontend existir, esta seção troca para screenshots da tela de rateio de frete.</i></p>
+## Objetivos específicos (OEs) — critério e resultado
 
-## O Problema
+| OE | O que foi implementado | Critério | Resultado |
+|---|---|---|---|
+| **OE1** | K-Means + Algoritmo Genético (Python/DEAP) pra decidir a composição dos lotes | Redução ≥15% no frete médio vs. `greedy_volume` calibrado (instâncias de 10/50/200 compradores) | **Não atingido** (honesto, não ajustado — ver [`docs/oe1-analise-v4_1.md`](./docs/oe1-analise-v4_1.md)). Atingido vs. `greedy_temporal` nas 3 instâncias |
+| **OE2** | PostgreSQL + Prisma com RLS multi-ator (comprador/fornecedor/service/admin) | Tolerância zero a inconsistência de rateio; `test:rls` 100% | **Atingido** — 103/103 casos (local e Supabase), inclusive sob concorrência real (ver [`docs/e4-concorrencia.md`](./docs/e4-concorrencia.md)) |
+| **OE3** | Next.js SSR com breakdown de rateio reproduzível pelo usuário | 2 de 3 usuários reproduzem o cálculo sem ajuda | **Atingido** |
+| **OE4** | Análise de sentimento local (ONNX) + 4 métricas operacionais → índice de reputação | Correlação de Pearson ≥0,6 com qualidade real simulada | **Atingido** — r = 0,9428 (ver [`docs/oe4-parametros.md`](./docs/oe4-parametros.md)) |
 
-A Região Norte do Brasil sofre com o chamado **"Custo Norte"**: uma variável de custo proibitiva gerada pelo isolamento geográfico e pela fragmentação logística (forte dependência de transporte fluvial e aéreo). Isso cria barreiras de entrada para pequenos empreendedores e fortalece oligopólios de conveniência, onde a meritocracia técnica frequentemente perde para patrimonialismo e nepotismo — inclusive dificultando o acesso a equipamentos de diagnóstico em saúde pública.
+O OE1 é reportado como resultado **honesto-negativo**: duas tentativas de tornar o
+limiar de fechamento adaptativo (decisão D-A) pioraram o custo em relação à versão de
+referência, e isso é documentado em vez de ajustado para bater o critério (ver
+[`services/optimizer/PARAMETROS.md`](./services/optimizer/PARAMETROS.md)).
 
-Soluções parciais já existem, mas não resolvem o problema como um todo:
-- Iniciativas logísticas de grandes marketplaces (ex: Mercado Livre) beneficiam majoritariamente seus próprios vendedores, não o comércio B2B local.
-- Práticas informais de compartilhamento de frete entre empresas do Polo Industrial de Manaus (PIM) existem, mas sem otimização ou transparência.
-- Pesquisas acadêmicas sobre algoritmos de logística tratam o problema isoladamente, sem integrá-lo a uma plataforma real com reputação e transparência.
-
-## A Solução
-
-Uma plataforma full-stack de **compra coletiva B2B**: agrega a demanda de múltiplos compradores em lotes compartilhados de frete, usando otimização algorítmica para decidir o agrupamento e o momento ideal de fechamento de cada lote — reduzindo o custo por comprador via economia de escala.
-
-Dois pilares tecnológicos sustentam a proposta:
-- **Otimização logística**: um algoritmo genético de duas etapas (agrupamento K-Means + otimização) para decidir a composição dos lotes, baseado em variações do Problema de Roteamento de Veículos (VRP).
-- **Reputação meritocrática**: análise de sentimento (PLN) sobre avaliações textuais de fornecedores, cruzada com dados operacionais (prazo, reclamações), para compor um índice de confiabilidade transparente e resistente a fraude — valorizando capital técnico em vez de influência política.
-
-## Objetivos Específicos (OEs) e status
-
-| OE | Descrição | Status |
-|---|---|---|
-| OE1 | Algoritmo genético de otimização de lotes (K-Means + GA, Python/DEAP) | ✅ Protótipo funcional — [`optimization/`](./optimization) |
-| OE2 | Modelagem relacional multi-ator (comprador, fornecedor, hub, lote) em PostgreSQL/Prisma | ✅ Schema + seed funcionais — [`database/`](./database) |
-| OE3 | Interface em Next.js com rateio de frete auditável pelo usuário | 🔜 Planejado (out/2026) |
-| OE4 | Análise de sentimento (API de linguagem natural) para índice de reputação | 🔜 Planejado (nov/2026) |
-
-## Arquitetura
+## Arquitetura — o que roda de verdade
 
 ```mermaid
 flowchart LR
-    User["Comprador / Fornecedor"] --> Web["Frontend — Next.js<br/>(OE3, planejado)"]
-    Web --> API["Backend — Node.js/NestJS<br/>monolito modular"]
-    API --> DB[("PostgreSQL<br/>Prisma ORM")]
-    API --> Opt["Módulo de Otimização<br/>Python (K-Means + Algoritmo Genético)"]
-    API --> NLP["Análise de Sentimento<br/>Google Cloud NLP (OE4, planejado)"]
+    User["Comprador / Fornecedor / Admin"] --> Web["apps/frontend — Next.js 16<br/>SSR, cookies httpOnly"]
+    Web -->|"Server Actions / Route Handlers<br/>(JWT nunca chega no navegador)"| API["apps/backend — NestJS<br/>monolito modular"]
+    API --> DB[("PostgreSQL 16<br/>RLS por ator + Prisma")]
+    API -.->|"analise local, sem rede em runtime"| NLP["transformers.js (ONNX)<br/>sentimento (OE4)"]
 ```
 
-**Stack técnico:** Next.js (frontend), Node.js/NestJS (backend, monolito modular), PostgreSQL + Prisma ORM (dados multi-ator), Python + DEAP + scikit-learn (otimização), Google Cloud Natural Language API (análise de sentimento, planejado), deploy alvo em Vercel/Railway/Supabase.
+**O que roda em runtime:** Next.js (frontend) → NestJS (backend, monolito modular) →
+PostgreSQL com RLS (um role de banco por ator: `app_comprador`, `app_fornecedor`,
+`app_service`, `app_admin`, `app_auth`) → análise de sentimento local (ONNX, sem
+chamada de rede). Deploy real num projeto Supabase (ver
+[`docs/deploy-supabase.md`](./docs/deploy-supabase.md)).
+
+**O que NÃO roda em runtime** (honestidade de arquitetura, não lacuna a esconder):
+- O algoritmo genético do OE1 (`services/optimizer/`) é um **experimento Python
+  reproduzível**, executado isoladamente para gerar os resultados citados no TCC —
+  o backend **nunca chama** esse código. `CasamentoService` (a lógica de formação de
+  lote que roda na aplicação) é uma heurística TypeScript independente, verificada
+  como **não equivalente** ao AG do OE1 (ver
+  [`docs/oe1-vs-casamento-producao.md`](./docs/oe1-vs-casamento-producao.md)).
+- **RabbitMQ não é usado** — nenhum serviço do repositório publica ou consome fila
+  alguma. Não há `docker-compose` de RabbitMQ neste repositório.
+- A API de linguagem natural do enunciado original (Google Cloud NL) foi trocada por
+  um modelo ONNX local (`@huggingface/transformers`) — sem custo e sem dependência de
+  rede em tempo de execução (ver histórico em
+  [`docs/oe4-parametros.md`](./docs/oe4-parametros.md)).
+
+## Como rodar — passo a passo
+
+### Pré-requisitos
+
+- Node.js 20+ e npm
+- Docker (ou um PostgreSQL 16+ acessível de outra forma)
+- Python 3.10+ (só pra reproduzir o experimento OE1 — não é necessário pra rodar a
+  aplicação)
+
+### 1. Clonar e instalar
+
+```bash
+git clone <este repositório>
+cd compras-coletivas-amazonia
+cd apps/backend && npm install
+cd ../frontend && npm install
+```
+
+### 2. Banco de dados local
+
+```bash
+docker compose up -d   # sobe o Postgres local (tcc_postgres, porta 5433)
+```
+
+### 3. Variáveis de ambiente
+
+Cada app tem seu próprio `.env.example` — **não há `.env` compartilhado na raiz**.
+
+```bash
+cp apps/backend/.env.example apps/backend/.env
+cp apps/frontend/.env.example apps/frontend/.env.local
+```
+
+Edite `apps/backend/.env` (os valores locais já vêm comentados, prontos pra
+descomentar — ver [`apps/backend/README.md`](./apps/backend/README.md) pros detalhes
+de cada variável, incluindo as novas de rate limiting (E7) e as credenciais
+pra apontar pro Supabase em vez do Docker local).
+
+### 4. Migrations e papel do banco
+
+```bash
+cd apps/backend
+npx prisma migrate dev
+APP_BACKEND_PASSWORD='escolha-uma-senha' DIRECT_URL="$(grep ^DIRECT_URL .env | cut -d= -f2- | tr -d '"')" \
+  bash scripts/provision-roles.sh
+```
+
+(a migration cria o role `app_backend` sem senha de propósito — o script acima é o
+que torna o login no Postgres possível; sem ele, o backend não consegue abrir
+conexão nenhuma)
+
+### 5. Dados de demonstração
+
+```bash
+npm run start:dev &          # backend em localhost:3000
+npm run seed:demo            # compradores, fornecedores, 1 lote em cada estado, admin
+```
+
+Credenciais e IDs gerados aparecem no final da saída do script — ver
+[`apps/backend/README.md`](./apps/backend/README.md#seed-de-demonstração) e
+[`docs/roteiro-demo.md`](./docs/roteiro-demo.md) pro passo a passo completo de uma
+demonstração.
+
+### 6. Frontend
+
+```bash
+cd apps/frontend
+npm run dev    # localhost:3001
+```
+
+### 7. Testes
+
+```bash
+cd apps/backend
+npm run test          # unit
+npm run test:rls      # isolamento por role (precisa do Docker local rodando)
+npm run test:e2e      # integração ponta-a-ponta
+npm run lint && npx tsc --noEmit && npm run build
+
+cd ../frontend
+npm run lint && npx tsc --noEmit && npm run build
+```
+
+Detalhes de cada comando, variáveis de ambiente completas e como apontar pro
+Supabase em vez do Docker local: [`apps/backend/README.md`](./apps/backend/README.md)
+e [`apps/frontend/README.md`](./apps/frontend/README.md).
+
+## Experimentos (OE1 e OE4)
+
+**OE1 — otimização genética de lotes** (não roda na aplicação, só gera os resultados
+citados no TCC):
+
+```bash
+cd services/optimizer
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python experimento_v4_1.py   # versão de referência mais recente (v4.1)
+```
+
+Parâmetros, premissas e o histórico causal de cada versão (v1 a v4.1, incluindo os
+dois resultados negativos de D-A): [`services/optimizer/PARAMETROS.md`](./services/optimizer/PARAMETROS.md).
+
+**OE4 — reputação por sentimento + métricas operacionais** (roda dados simulados
+contra o banco real, local):
+
+```bash
+cd apps/backend
+npm run oe4:seed          # gera 50 fornecedores simulados com parametro oculto de qualidade
+npm run oe4:correlacao    # calcula a correlacao de Pearson entre o indice e a qualidade oculta
+```
+
+Detalhes e histórico de decisões (troca de API de sentimento, pesos do índice
+composto): [`docs/oe4-parametros.md`](./docs/oe4-parametros.md).
 
 ## Estrutura do repositório
 
 ```
-optimization/   → algoritmo genético de otimização de lotes (OE1)
-database/       → schema Prisma multi-ator + seed de demonstração (OE2)
+apps/
+  backend/            # NestJS — API, Prisma, RLS, migrations, testes (ver README próprio)
+  frontend/            # Next.js 16 (App Router), SSR (ver README próprio)
+services/
+  optimizer/           # OE1 -- experimento Python (K-Means + AG/DEAP), NAO chamado pelo backend
+    PARAMETROS.md       # fonte/premissa de cada parâmetro, histórico v1-v4.1
+    resultados/
+docker-compose.yml      # Postgres local (tcc_postgres) -- unico servico de infra usado
+docs/
+  decisions/            # D-A.md ... D-E.md -- decisoes de design imutaveis
+  deploy-supabase.md, e4-concorrencia.md, e6-auditoria.md, oe1-*.md, oe4-parametros.md
+  oe1-vs-casamento-producao.md  # honestidade: o AG do OE1 != a heuristica em produção
+  roteiro-demo.md       # passo a passo pra ensaiar a demonstracao da defesa
+CLAUDE.md, DEVELOPMENT.md, AMBIENTE.md, ESTRUTURA.md  # historico do processo de desenvolvimento
 ```
 
-## Módulo de Otimização (OE1)
+## Documentação adicional
 
-Simula pedidos de compradores distribuídos entre hubs logísticos (Manaus, Santarém, Belém), agrupa candidatos a lote via **K-Means** e usa um **algoritmo genético (DEAP)** para decidir a composição final dos lotes, minimizando custo fixo de despacho + custo variável por volume, respeitando a capacidade do modal.
-
-> Os custos por hub usados no script são **simulados**, para fins de prototipagem — não são cotações reais de frete.
-
-```bash
-cd optimization
-pip install -r requirements.txt
-python genetic_algorithm.py
-
-# gera o gráfico em docs/screenshots/otimizacao-resultado.png
-python plot_result.py
-```
-
-Saída de uma execução real do protótipo (60 pedidos simulados):
-
-```
-Pedidos simulados: 60
-Clusters candidatos (pos K-Means): 12
-Custo SEM compra coletiva (baseline): R$ 143,527.90
-Custo COM lotes otimizados (GA):      R$ 36,127.90
-Economia estimada: R$ 107,400.00 (74.8%)
-```
-
-## Modelagem de Dados (OE2)
-
-Schema Prisma com os quatro atores centrais — `Buyer`, `Supplier`, `Hub`, `Lot` — e uma tabela de `Participation` que guarda o **rateio de frete** de cada comprador em um lote, calculado proporcionalmente ao volume. Usa SQLite para simplificar a execução local; em produção o banco é PostgreSQL.
-
-```bash
-cd database
-npm install
-cp .env.example .env
-npm run migrate   # cria o banco e aplica o schema
-npm run seed       # popula com um cenário de exemplo e imprime o rateio calculado
-```
-
-Saída de uma execução real do seed:
-
-```
-Lote ...  | Hub: Manaus | Volume total: 25 m3 | Custo total: R$ 4175.00
-Rateio por comprador:
-  - Comercio A: 8 m3 -> R$ 1336.00
-  - Comercio B: 5 m3 -> R$ 835.00
-  - Comercio C: 12 m3 -> R$ 2004.00
-```
-
-## Referencial Teórico (resumo)
-
-A pesquisa se apoia em seis eixos: economia regional e falhas de mercado na Amazônia; economia compartilhada aplicada a compras coletivas B2B; algoritmos de otimização logística (Algoritmos Genéticos sobre variações do VRP); engenharia de software (monolito modular, Next.js + NestJS + PostgreSQL); e análise de sentimento para reputação antifraude.
-
-## 📅 Diário de Desenvolvimento
-
-> Atualize esta tabela a cada sessão de trabalho — uma linha por dia é suficiente. É o histórico que mostra evolução real, não só o resultado final.
-
-| Data | O que mudou |
-|---|---|
-| 2026-09-14 | OE1 (otimização) e OE2 (modelagem de dados) publicados com protótipos funcionais; gráfico de resultado real gerado via `plot_result.py`. |
-
-## Cronograma (TCC 2)
-
-| Mês | Entrega |
-|---|---|
-| Ago/2026 | Modelagem do banco (PostgreSQL/Prisma) e preparação do ambiente |
-| Set/2026 | Módulo Python de otimização (algoritmos genéticos) e backend NestJS |
-| Out/2026 | Experimentos comparativos e desenvolvimento do frontend (Next.js) |
-| Nov/2026 | Integração da análise de sentimento e deploy (Vercel/Railway/Supabase) |
-| Dez/2026 | Redação final e defesa |
+- [`CLAUDE.md`](./CLAUDE.md) — guia completo de regras, decisões de design e estado de
+  implementação (a fonte mais atualizada do que já foi feito).
+- [`DEVELOPMENT.md`](./DEVELOPMENT.md), [`AMBIENTE.md`](./AMBIENTE.md),
+  [`ESTRUTURA.md`](./ESTRUTURA.md) — histórico do processo (roteiro original,
+  preparação de ambiente, evolução da estrutura de pastas).
+- [`docs/estado-final.md`](./docs/estado-final.md) — snapshot do estado final do
+  projeto.
 
 ## Licença
 
-MIT — veja [LICENSE](./LICENSE). Trabalho acadêmico desenvolvido para o TCC do curso de Ciência da Computação (UFJ).
+MIT — veja [LICENSE](./LICENSE). Trabalho acadêmico desenvolvido para o TCC do curso
+de Ciência da Computação (UFJ).

@@ -1,17 +1,9 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { PedidoLoteComLote } from "@/lib/types";
+import { STATUS_LOTE_LABEL } from "@/lib/lote-labels";
 
 const formatadorMoeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-
-const STATUS_LOTE_LABEL: Record<string, string> = {
-  CANDIDATO: "Candidato",
-  ABERTO: "Aberto",
-  FECHADO: "Fechado",
-  DESPACHADO: "Despachado",
-  ENTREGUE: "Entregue",
-  CANCELADO: "Cancelado",
-};
 
 // F3: avaliacao so e permitida com lote ENTREGUE, ou CANCELADO
 // especificamente por FORNECEDOR_NAO_DESPACHOU (fn_avaliacao_requer_entregue,

@@ -1,24 +1,8 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { BreakdownLote, Pagamento } from "@/lib/types";
+import { STATUS_LOTE_LABEL, STATUS_PAGAMENTO_LABEL } from "@/lib/lote-labels";
 
 const formatadorMoeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-
-const STATUS_LOTE_LABEL: Record<string, string> = {
-  CANDIDATO: "Candidato (aguardando confirmação do fornecedor)",
-  ABERTO: "Aberto",
-  FECHADO: "Fechado",
-  DESPACHADO: "Despachado",
-  ENTREGUE: "Entregue",
-  CANCELADO: "Cancelado",
-};
-
-const STATUS_PAGAMENTO_LABEL: Record<string, string> = {
-  PENDENTE: "Pendente",
-  RETIDO: "Retido (em garantia)",
-  LIBERADO: "Liberado",
-  REEMBOLSADO: "Reembolsado",
-  EXPIRADO: "Expirado",
-};
 
 // Criterio OE3: comprador reproduz a conta sozinho -- por isso a soma
 // aparece explicita, nao so os valores individuais.

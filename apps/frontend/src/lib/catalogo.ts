@@ -21,3 +21,10 @@ export async function listarProdutos(
 export async function buscarFornecedor(id: string): Promise<Fornecedor> {
   return fetchApi<Fornecedor>(`/fornecedores/${id}`);
 }
+
+// GET /fornecedores (lista paginada, tambem publica) -- PARTE 3: tela
+// admin usa isto pra mostrar reputationScore de todos.
+export async function listarFornecedores(page: number, pageSize = 20): Promise<Paginado<Fornecedor>> {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  return fetchApi<Paginado<Fornecedor>>(`/fornecedores?${params.toString()}`);
+}
