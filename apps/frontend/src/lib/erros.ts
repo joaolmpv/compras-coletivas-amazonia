@@ -13,6 +13,10 @@ const MENSAGENS_ERRO: Record<string, string> = {
   DISPONIBILIDADE_JA_EXISTE: "Já existe uma disponibilidade vigente para este produto neste hub.",
   AVALIACAO_NAO_PERMITIDA: "Avaliação só é permitida após o lote ser entregue, ou cancelado por falta de despacho.",
   AVALIACAO_JA_EXISTE: "Este pedido já foi avaliado.",
+  // E7 -- rate limiting (@nestjs/throttler): normalizado pelo status 429
+  // em lib/api.ts, nao pelo code real do backend (que e so 'ERRO' generico
+  // pra ThrottlerException).
+  RATE_LIMIT: "Muitas tentativas em pouco tempo. Aguarde um pouco e tente de novo.",
 };
 
 export function mensagemAmigavel(code: string): string {

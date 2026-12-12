@@ -2,6 +2,8 @@ import Link from "next/link";
 import { getSession } from "@/lib/auth/session";
 import { logout } from "@/lib/auth/actions";
 import { Button } from "@/components/ui/button";
+import { NavLinks } from "./nav-links";
+import { NotificacoesLote } from "@/components/eventos/notificacoes-lote";
 import type { PapelUsuario } from "@/lib/types";
 
 const PAPEL_LABEL: Record<PapelUsuario, string> = {
@@ -23,7 +25,8 @@ const LINKS_POR_PAPEL: Record<PapelUsuario, Array<{ href: string; label: string 
     { href: "/fornecedor/disponibilidades", label: "Disponibilidades" },
     { href: "/fornecedor/lotes", label: "Meus lotes" },
   ],
-  ADMIN: [],
+  // PARTE 3 (tela admin): unico link do papel ADMIN.
+  ADMIN: [{ href: "/admin", label: "Painel admin" }],
 };
 
 // Server Component -- le o cookie httpOnly direto (await getSession()),
@@ -39,11 +42,7 @@ export async function Navbar() {
           <Link href="/" className="font-semibold">
             Compras Coletivas Amazônia
           </Link>
-          {links.map((link) => (
-            <Link key={link.href} href={link.href} className="text-sm text-muted-foreground hover:text-foreground">
-              {link.label}
-            </Link>
-          ))}
+          <NavLinks links={links} />
         </div>
         <div className="flex items-center gap-3 text-sm">
           {session ? (
@@ -69,6 +68,11 @@ export async function Navbar() {
           )}
         </div>
       </nav>
+      {/* E7 (SSE): so comprador/fornecedor tem stream -- admin nao tem
+          endpoint (nao foi pedido) e visitante nao tem sessao. */}
+      {(session?.role === "COMPRADOR" || session?.role === "FORNECEDOR") && (
+        <NotificacoesLote papel={session.role} />
+      )}
     </header>
   );
 }
