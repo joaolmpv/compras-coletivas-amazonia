@@ -278,3 +278,85 @@ O commit `d49b105` (teste de concorrência + achado documentado) está em
 `main` localmente mas **não foi enviado ao `origin`** — aguardando sua
 aprovação, já que documenta um bug real e eu não queria publicar isso sem
 você ter visto primeiro. Me diga se envio.
+
+---
+
+## Atualização (12/12/2026 — PARTE 3)
+
+Itens 1 (README), 2 (dados de demonstração) e 6 (polimento visual, parcial)
+da lista priorizada acima foram **resolvidos** nesta sessão. Três achados
+reais novos, todos corrigidos e verificados:
+
+### Deadlock de transação nested sob `connection_limit=1` (crítico)
+
+Rodando o seed de demonstração contra o Supabase de verdade,
+`POST /admin/casamento/executar` (e, por extensão, `fechar`/`despachar`/
+`entregar`/`marcarNaoDespachado` de `LotesService` — **o fluxo de escrow
+inteiro**) travava com `"Unable to start a transaction in the given
+time"`. Causa: esses métodos sempre abriam a PRÓPRIA transação
+(`this.prisma.$transaction`), mesmo chamados de dentro de uma requisição
+HTTP já dentro da transação por-requisição do `RlsInterceptor` — com
+`DATABASE_URL` em `connection_limit=1`, a transação externa já segura a
+única conexão do pool e a interna nunca consegue uma segunda. **Corrigido**
+reusando a transação da requisição (dual-mode `txExterno?` em
+`CasamentoService.executar`; reuso direto de `dbContext.getTx()` nos 4
+métodos de `LotesService`, que são sempre chamados de dentro de uma
+requisição). `AuthService.revogarFamiliaIndependente` tem a mesma forma
+mas **não foi alterado** — precisa sobreviver a um rollback da transação
+externa (caminho de incidente de segurança, raro, não exercitado pelo
+seed) — fica como **risco latente conhecido**, não um bug pendente de
+fix.
+
+Segundo achado, só visível depois do fix acima: cada query via Prisma
+através do pooler do Supabase custa **~1-2s de ida-e-volta** (medido;
+bem mais que um `SELECT 1` via `psql` direto, ~150-400ms — overhead do
+protocolo do Prisma sob pooler em modo transação, não do
+`connection_limit=1` em si). Isso fazia o default do Prisma (`timeout`
+5s) fechar a transação no meio de fluxos com várias queries sequenciais.
+`RlsInterceptor` e `calcularReputacao` passaram a usar `maxWait`/`timeout`
+bem mais generosos (20s/60s) contra esse cenário. **Recomendação pro
+João, não decisão unilateral**: considerar subir `connection_limit` do
+`DATABASE_URL` (hoje `1`, valor original do D1) se o backend rodar como
+processo único e persistente (não serverless) — isso tornaria o deadlock
+estruturalmente impossível em vez de só mitigado pelo timeout maior, e
+provavelmente reduziria a latência por requisição também.
+
+### `GRANT USAGE ON SCHEMA public` resetado no banco local (incidente operacional, sem impacto em dado real)
+
+Ao verificar `npx prisma migrate diff --exit-code` contra o banco de
+**desenvolvimento local** (não um banco de sombra descartável — erro meu,
+contrariando o cuidado já registrado em sessões anteriores), o Prisma
+recriou o schema `public` pra fazer a comparação, o que revogou o
+`USAGE ON SCHEMA public` que todos os roles de aplicação (`app_comprador`,
+`app_fornecedor`, `app_service`, `app_admin`, `app_backend`, `app_definer`,
+`app_auth`) tinham — esse grant nunca esteve em nenhuma migration (foi
+feito manualmente na configuração inicial do ambiente local, nunca
+versionado). `test:rls` passou a falhar com `relation "Comprador" does
+not exist` (sintoma real de falta de `USAGE` no schema, não de tabela
+ausente). **Corrigido** re-concedendo o `USAGE` manualmente; confirmado
+com `test:rls` voltando a 105/105. Nenhum dado de produção foi afetado
+(só o banco local Docker; o Supabase nunca foi tocado por este comando).
+**Risco pendente**: esse grant continua fora de controle de versão —
+considerar uma migration dedicada só pra isso, já que hoje depende de
+alguém lembrar de recriá-lo manualmente se o schema `public` for recriado
+de novo por qualquer motivo.
+
+### Seed de demonstração verificado fim-a-fim contra o Supabase
+
+Depois dos dois fixes acima, `npm run seed:demo` completou contra o
+Supabase sem erro: hub, admin, 3 compradores, 2 fornecedores, 6 produtos,
+job de casamento (6 `CANDIDATO`), as 6 transições de estado, reputação
+calculada. `GET /admin/auditoria/verificar` confirmou
+`{"totalLinhas":83,"integra":true,"primeiraQuebraId":null}` depois do
+seed completo.
+
+### Lacuna de interface não resolvida (documentada, não corrigida)
+
+Não existe tela/botão pra `fechar`/`despachar`/`entregar`/
+`marcarNaoDespachado` de um lote, nem pra disparar o job de casamento —
+essas 5 transições só acontecem via chamada direta à API (seed, curl,
+`@Cron`). Isso não bloqueia a defesa (o seed já deixa um lote em cada
+estado pronto pra mostrar na tela), mas significa que o passo
+"fechamento" do roteiro de demonstração (`docs/roteiro-demo.md`) não é
+clicável — documentado explicitamente lá, pra não ser descoberto ao vivo
+durante o ensaio.
