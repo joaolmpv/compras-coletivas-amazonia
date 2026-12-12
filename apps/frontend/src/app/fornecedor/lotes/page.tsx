@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { cn } from "cn";
 import { exigirSessao } from "@/lib/auth/session";
 import { listarLotesFornecedor } from "@/lib/fornecedor-lotes";
 import { listarProdutos } from "@/lib/catalogo";
 import { listarHubs } from "@/lib/hubs";
 import { LoteFornecedorCard } from "@/components/fornecedor/lote-fornecedor-card";
 import { Paginacao } from "@/components/catalogo/paginacao";
+import { STATUS_LOTE_LABEL } from "@/lib/lote-labels";
 import type { StatusLote } from "@/lib/types";
 
 const STATUS_VALIDOS: StatusLote[] = ["CANDIDATO", "ABERTO", "FECHADO", "DESPACHADO", "ENTREGUE", "CANCELADO"];
@@ -30,30 +32,39 @@ export default async function LotesFornecedorPage({
   const nomeHubPorId = new Map(hubs.map((h) => [h.id, h.name]));
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
-      <h1 className="text-2xl font-semibold">Meus lotes</h1>
+    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
+      <h1 className="text-3xl font-bold tracking-tight">Meus lotes</h1>
 
-      <div className="flex flex-wrap gap-2 text-sm">
-        <Link href="/fornecedor/lotes" className={!status ? "font-medium" : "text-muted-foreground"}>
+      <div className="flex flex-wrap gap-2 text-sm" role="group" aria-label="Filtrar por status">
+        <Link
+          href="/fornecedor/lotes"
+          className={cn(
+            "rounded-full px-3 py-1.5 font-medium transition-colors",
+            !status ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+          )}
+        >
           Todos
         </Link>
         {STATUS_VALIDOS.map((s) => (
           <Link
             key={s}
             href={`/fornecedor/lotes?status=${s}`}
-            className={status === s ? "font-medium" : "text-muted-foreground"}
+            className={cn(
+              "rounded-full px-3 py-1.5 font-medium transition-colors",
+              status === s ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+            )}
           >
-            {s}
+            {STATUS_LOTE_LABEL[s]?.split(" (")[0] ?? s}
           </Link>
         ))}
       </div>
 
       {lotes.length === 0 ? (
-        <p className="text-muted-foreground">
+        <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">
           {total === 0 ? "Nenhum lote encontrado." : "Não há lotes nesta página."}
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {lotes.map((lote) => (
             <LoteFornecedorCard
               key={lote.id}

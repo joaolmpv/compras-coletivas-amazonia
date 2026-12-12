@@ -54,17 +54,27 @@ export function Paginacao({
     return `${basePath}?${params.toString()}`;
   }
 
+  if (total === 0) return null;
+
+  const primeiroItem = (page - 1) * pageSize + 1;
+  const ultimoItem = Math.min(page * pageSize, total);
+
   return (
-    <div className="flex items-center justify-center gap-3">
-      <BotaoPagina href={hrefPara(page - 1)} disabled={!temAnterior}>
-        Anterior
-      </BotaoPagina>
+    <div className="flex flex-col items-center gap-2 border-t pt-4 sm:flex-row sm:justify-between">
       <span className="text-sm text-muted-foreground">
-        Página {page} de {totalPaginas}
+        Mostrando {primeiroItem}–{ultimoItem} de {total}
       </span>
-      <BotaoPagina href={hrefPara(page + 1)} disabled={!temProxima}>
-        Próxima
-      </BotaoPagina>
+      <div className="flex items-center gap-3">
+        <BotaoPagina href={hrefPara(page - 1)} disabled={!temAnterior}>
+          ← Anterior
+        </BotaoPagina>
+        <span className="text-sm font-medium">
+          Página {page} de {totalPaginas}
+        </span>
+        <BotaoPagina href={hrefPara(page + 1)} disabled={!temProxima}>
+          Próxima →
+        </BotaoPagina>
+      </div>
     </div>
   );
 }

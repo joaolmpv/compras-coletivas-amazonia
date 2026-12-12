@@ -162,7 +162,12 @@ async function main() {
 
   await limpar(prisma);
 
-  // --- Hub (sem endpoint HTTP -- ver cabeçalho) -----------------------
+  // --- Hubs (sem endpoint HTTP -- ver cabeçalho) -----------------------
+  // 4 hubs (nao so 1): mesmas 3 cidades do experimento OE1
+  // (Manaus/Santarém/Belém, ver services/optimizer/) + um hub industrial/
+  // urbano (Polo Industrial de Manaus -- citado no referencial teórico do
+  // TCC) pra dar lugar pros produtos "não regionais" abaixo, voltados a
+  // empresas/pequenos comerciantes, não só matéria-prima extrativista.
   const hub = await prisma.hubLogistico.create({
     data: {
       name: `${PREFIXO} Hub Manaus`,
@@ -172,7 +177,34 @@ async function main() {
       capacityM3: 10_000, // generoso -- a demo nao precisa testar rejeicao por capacidade
     },
   });
-  console.log(`[seed-demo] hub criado: ${hub.id}`);
+  const hubBelem = await prisma.hubLogistico.create({
+    data: {
+      name: `${PREFIXO} Hub Belém`,
+      city: 'Belém - PA',
+      fixedDispatchCost: 180,
+      variableCostPerM3: 14,
+      capacityM3: 8_000,
+    },
+  });
+  const hubSantarem = await prisma.hubLogistico.create({
+    data: {
+      name: `${PREFIXO} Hub Santarém`,
+      city: 'Santarém - PA',
+      fixedDispatchCost: 160,
+      variableCostPerM3: 13,
+      capacityM3: 6_000,
+    },
+  });
+  const hubPim = await prisma.hubLogistico.create({
+    data: {
+      name: `${PREFIXO} Polo Industrial de Manaus`,
+      city: 'Manaus - AM',
+      fixedDispatchCost: 200,
+      variableCostPerM3: 10,
+      capacityM3: 15_000,
+    },
+  });
+  console.log(`[seed-demo] 4 hubs criados (Manaus, Belém, Santarém, Polo Industrial de Manaus)`);
 
   // --- Admin (sem auto-cadastro -- ver cabeçalho) ----------------------
   const emailAdmin = 'admin.demo@example.com';
@@ -249,7 +281,147 @@ async function main() {
   }
   console.log('[seed-demo] disponibilidades e intenções criadas (1 por produto)');
 
+  // --- Catálogo extra -- produtos "não regionais" (empresas e pequenos
+  // comerciantes, não só matéria-prima extrativista), mais hubs, pra
+  // paginação de verdade ter o que paginar e a tela de catálogo não ficar
+  // monótona (6 produtos cabiam tudo numa página só). Não entram na
+  // máquina de 6-estados acima -- são catálogo/disponibilidade de
+  // verdade, mas sem forçar nenhuma transição específica. ----------------
+  const DEFINICAO_CATALOGO_EXTRA = [
+    {
+      fornecedor: fornecedores[0],
+      hub: hubBelem,
+      nome: `${PREFIXO} Papel A4 (resma 500fl)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'resma',
+      precoPorUnidade: 24,
+      pesoPorUnidadeKg: 2.5,
+      volumePorUnidadeM3: 0.004,
+    },
+    {
+      fornecedor: fornecedores[0],
+      hub: hubBelem,
+      nome: `${PREFIXO} Material de limpeza (kit)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'kit',
+      precoPorUnidade: 45,
+      pesoPorUnidadeKg: 4,
+      volumePorUnidadeM3: 0.015,
+    },
+    {
+      fornecedor: fornecedores[1],
+      hub: hubPim,
+      nome: `${PREFIXO} Componentes eletrônicos (kit PIM)`,
+      categoria: 'ALTO_VALOR' as const,
+      unidadeComercial: 'kit',
+      precoPorUnidade: 350,
+      pesoPorUnidadeKg: 1.2,
+      volumePorUnidadeM3: 0.01,
+    },
+    {
+      fornecedor: fornecedores[1],
+      hub: hubPim,
+      nome: `${PREFIXO} Embalagens de papelão (fardo)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'fardo',
+      precoPorUnidade: 60,
+      pesoPorUnidadeKg: 8,
+      volumePorUnidadeM3: 0.08,
+    },
+    {
+      fornecedor: fornecedores[0],
+      hub: hubSantarem,
+      nome: `${PREFIXO} Tecido para confecção (rolo 50m)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'rolo',
+      precoPorUnidade: 180,
+      pesoPorUnidadeKg: 15,
+      volumePorUnidadeM3: 0.05,
+    },
+    {
+      fornecedor: fornecedores[1],
+      hub: hubSantarem,
+      nome: `${PREFIXO} Ferragens e parafusos (caixa)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'caixa',
+      precoPorUnidade: 32,
+      pesoPorUnidadeKg: 5,
+      volumePorUnidadeM3: 0.01,
+    },
+    // Mais 2 pra passar de 12 produtos no total (6 + 6 + estes 2 = 14) --
+    // com o pageSize default (12), 12 produtos ficavam numa página só e a
+    // paginação nunca tinha uma segunda página pra clicar de verdade.
+    {
+      fornecedor: fornecedores[0],
+      hub: hubPim,
+      nome: `${PREFIXO} Copos descartáveis (fardo 1000un)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'fardo',
+      precoPorUnidade: 38,
+      pesoPorUnidadeKg: 6,
+      volumePorUnidadeM3: 0.06,
+    },
+    {
+      fornecedor: fornecedores[1],
+      hub: hubBelem,
+      nome: `${PREFIXO} Luvas de proteção (caixa 100un)`,
+      categoria: 'GERAL' as const,
+      unidadeComercial: 'caixa',
+      precoPorUnidade: 22,
+      pesoPorUnidadeKg: 1.5,
+      volumePorUnidadeM3: 0.006,
+    },
+  ];
+
+  const produtosExtra: Array<{ id: string; fornecedor: (typeof fornecedores)[number]; hub: { id: string } }> = [];
+  for (const def of DEFINICAO_CATALOGO_EXTRA) {
+    const resposta = await chamar<{ id: string }>('POST', '/produtos', {
+      token: def.fornecedor.accessToken,
+      body: {
+        name: def.nome,
+        precoPorUnidade: def.precoPorUnidade,
+        unidadeComercial: def.unidadeComercial,
+        pesoPorUnidadeKg: def.pesoPorUnidadeKg,
+        volumePorUnidadeM3: def.volumePorUnidadeM3,
+        categoria: def.categoria,
+      },
+    });
+    produtosExtra.push({ id: resposta.body.id, fornecedor: def.fornecedor, hub: def.hub });
+    await chamar('POST', '/disponibilidades', {
+      token: def.fornecedor.accessToken,
+      body: {
+        produtoId: resposta.body.id,
+        hubId: def.hub.id,
+        quantidadeMinima: 5,
+        quantidadeMaxima: 500,
+        prazoMaximoEsperaDias: 10,
+      },
+    });
+  }
+  console.log(`[seed-demo] ${produtosExtra.length} produtos extra criados (catálogo mais variado, não regional)`);
+
+  // Duas intenções extra pra demonstrar os dois estados possíveis de
+  // "compatibilidade" na tela /intencoes (ver intencao-card.tsx):
+  //  - produtosExtra[0] (papel A4, hub Belém) tem disponibilidade no MESMO
+  //    hub -- casa no job de casamento abaixo, igual os 6 principais, e
+  //    fica como CANDIDATO extra (comprador 2 pode ver "casou!").
+  //  - produtosExtra[2] (componentes eletrônicos) com intenção no hub
+  //    Santarém, mas a disponibilidade dele é no Polo Industrial -- hub
+  //    diferente, NUNCA casa (fn de casamento exige mesmo produtoId x
+  //    mesmo hubId) -- fica ATIVA "aguardando compatibilidade" pra sempre,
+  //    de propósito, pra mostrar esse estado também.
+  await chamar('POST', '/intencoes', {
+    token: compradores[1].accessToken,
+    body: { produtoId: produtosExtra[0].id, hubId: produtosExtra[0].hub.id, quantidade: 15, vigenciaFim },
+  });
+  await chamar('POST', '/intencoes', {
+    token: compradores[2].accessToken,
+    body: { produtoId: produtosExtra[2].id, hubId: hubSantarem.id, quantidade: 10, vigenciaFim },
+  });
+  console.log('[seed-demo] 2 intenções extra criadas (uma compatível, uma aguardando -- demonstra os 2 estados)');
+
   // --- Job de casamento de verdade (admin) -- cria os 6 Lote CANDIDATO
+  // "alvo" (um por estado) + mais 1 extra (produtosExtra[0], ver acima) --
   const admin = await chamar<{ accessToken: string }>('POST', '/auth/login', {
     body: { email: emailAdmin, senha: SENHA_DEMO },
   });
@@ -334,6 +506,14 @@ async function main() {
   console.log(`DESPACHADO: ${lDespachado}`);
   console.log(`ENTREGUE:   ${lEntregue}`);
   console.log(`CANCELADO:  ${lCancelado}`);
+  console.log(
+    `\n(+ ${casamento.body.lotesCriados.length - 6} lote(s) CANDIDATO extra do catálogo mais variado -- ver /fornecedor/lotes)`,
+  );
+  console.log(
+    `\n=== Catálogo extra (4 hubs, ${produtosExtra.length} produtos não regionais p/ empresas/comerciantes) ===\n` +
+      'Comprador 2 tem uma intenção CASADA (compatível) em "Minhas intenções";\n' +
+      'Comprador 3 tem uma intenção ATIVA (aguardando) no mesmo lugar.',
+  );
 
   await prisma.$disconnect();
 }

@@ -54,6 +54,14 @@ export interface IntencaoCompra {
   vigenciaFim: string;
   status: StatusIntencaoCompra;
   createdAt: string;
+  // Setado pelo job de casamento (E5) quando status vira CASADA -- a API
+  // sempre devolve o campo (coluna escalar do Prisma, sem select
+  // explicito), so nao estava declarado aqui ainda. Usado so pra decidir
+  // a mensagem de compatibilidade na tela (ver intencao-card.tsx) -- o
+  // comprador NAO tem acesso a GET /lotes/:id enquanto nao aderiu
+  // (fn_breakdown_lote e fail-closed a participante), por isso nunca
+  // linkamos direto pro lote, so avisamos que casou.
+  loteId: string | null;
 }
 
 export type StatusLote = "CANDIDATO" | "ABERTO" | "FECHADO" | "DESPACHADO" | "ENTREGUE" | "CANCELADO";

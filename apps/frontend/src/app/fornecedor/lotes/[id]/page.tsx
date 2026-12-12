@@ -3,15 +3,18 @@ import { exigirSessao } from "@/lib/auth/session";
 import { ApiError } from "@/lib/api";
 import { buscarLoteFornecedor, buscarRepasse } from "@/lib/fornecedor-lotes";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { TransicoesLote } from "@/components/fornecedor/transicoes-lote";
-import { STATUS_LOTE_LABEL } from "@/lib/lote-labels";
+import { LinhaDoTempoLote } from "@/components/lotes/linha-do-tempo-lote";
+import {
+  MOTIVO_CANCELAMENTO_LABEL,
+  STATUS_LOTE_LABEL,
+  STATUS_LOTE_TOM,
+  STATUS_REPASSE_LABEL,
+  STATUS_REPASSE_TOM,
+} from "@/lib/lote-labels";
 
 const formatadorMoeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-
-const STATUS_REPASSE_LABEL: Record<string, string> = {
-  AGUARDANDO: "Aguardando liberação",
-  LIBERADO: "Liberado",
-};
 
 export default async function LoteFornecedorDetalhePage({ params }: { params: Promise<{ id: string }> }) {
   await exigirSessao(["FORNECEDOR"]);
@@ -29,19 +32,32 @@ export default async function LoteFornecedorDetalhePage({ params }: { params: Pr
   const repasse = await buscarRepasse(id);
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-8">
-      <h1 className="text-2xl font-semibold">Detalhe do lote</h1>
+    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-4 py-8">
+      <div>
+        <h1 className="text-2xl font-semibold">Detalhe do lote</h1>
+        <Badge tom={STATUS_LOTE_TOM[lote.status]} className="mt-1">
+          {STATUS_LOTE_LABEL[lote.status] ?? lote.status}
+        </Badge>
+      </div>
+
+      <LinhaDoTempoLote status={lote.status} motivoCancelamento={lote.motivoCancelamento} />
 
       <Card>
         <CardHeader>
-          <CardTitle>Status: {STATUS_LOTE_LABEL[lote.status] ?? lote.status}</CardTitle>
+          <CardTitle>Ações e custo</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm">
             Custo total do frete:{" "}
-            {lote.totalCost !== null ? formatadorMoeda.format(lote.totalCost) : "ainda não definido"}
+            <span className="font-semibold text-foreground">
+              {lote.totalCost !== null ? formatadorMoeda.format(lote.totalCost) : "ainda não definido"}
+            </span>
           </p>
-          {lote.motivoCancelamento && <p className="text-sm">Motivo do cancelamento: {lote.motivoCancelamento}</p>}
+          {lote.motivoCancelamento && (
+            <p className="text-sm text-muted-foreground">
+              Motivo do cancelamento: {MOTIVO_CANCELAMENTO_LABEL[lote.motivoCancelamento] ?? lote.motivoCancelamento}
+            </p>
+          )}
           <TransicoesLote loteId={lote.id} status={lote.status} />
         </CardContent>
       </Card>
@@ -52,10 +68,10 @@ export default async function LoteFornecedorDetalhePage({ params }: { params: Pr
         </CardHeader>
         <CardContent>
           {repasse ? (
-            <>
-              <p className="text-sm">Valor total: {formatadorMoeda.format(repasse.valorTotal)}</p>
-              <p className="text-sm">Status: {STATUS_REPASSE_LABEL[repasse.status]}</p>
-            </>
+            <div className="flex items-center justify-between">
+              <Badge tom={STATUS_REPASSE_TOM[repasse.status]}>{STATUS_REPASSE_LABEL[repasse.status]}</Badge>
+              <span className="text-lg font-semibold">{formatadorMoeda.format(repasse.valorTotal)}</span>
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground">Nenhum repasse registrado ainda para este lote.</p>
           )}

@@ -13,8 +13,8 @@ export default async function CatalogoPage({
   const { items: produtos, pageSize, total } = await listarProdutos(page);
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
-      <h1 className="text-2xl font-semibold">Catálogo de produtos</h1>
+    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
+      <h1 className="text-3xl font-bold tracking-tight">Catálogo de produtos</h1>
 
       {produtos.length === 0 ? (
         <p className="text-muted-foreground">
@@ -23,7 +23,7 @@ export default async function CatalogoPage({
             : "Não há produtos nesta página."}
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {produtos.map((produto) => (
             <ProdutoCard key={produto.id} produto={produto} />
           ))}

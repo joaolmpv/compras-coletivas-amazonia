@@ -25,9 +25,9 @@ export default async function AvaliarPedidoPage({ params }: { params: Promise<{ 
       (pedido.lote.status === "CANCELADO" && pedido.lote.motivoCancelamento === "FORNECEDOR_NAO_DESPACHOU"));
 
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-4 py-8">
+    <main className="mx-auto flex w-full max-w-lg flex-1 flex-col gap-6 px-4 py-8">
       <div>
-        <h1 className="text-2xl font-semibold">Avaliar pedido</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Avaliar pedido</h1>
         <p className="text-sm text-muted-foreground">
           {pedido.lote.produto.name} -- {pedido.lote.hub.name}
         </p>
