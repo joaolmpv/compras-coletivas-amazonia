@@ -30,8 +30,8 @@ export default async function PerfilFornecedorPage({
   const { items: avaliacoes, pageSize, total, mediaRating } = await listarAvaliacoesPublicas(id, page);
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-8">
-      <h1 className="text-2xl font-semibold">Perfil do fornecedor</h1>
+    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6">
+      <h1 className="text-3xl font-bold tracking-tight">Perfil do fornecedor</h1>
 
       <PerfilFornecedorCard fornecedor={fornecedor} mediaRating={mediaRating} totalAvaliacoes={total} />
 

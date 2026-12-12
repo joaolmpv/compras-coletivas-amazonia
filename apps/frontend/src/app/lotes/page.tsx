@@ -16,9 +16,9 @@ export default async function LotesDisponiveisPage({
   const { items: lotes, pageSize, total } = await listarLotesAbertos(page);
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8">
+    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 lg:px-8">
       <div>
-        <h1 className="text-2xl font-semibold">Lotes disponíveis para adesão</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Lotes disponíveis para adesão</h1>
         <p className="text-sm text-muted-foreground">
           Lotes abertos formados pelo casamento entre intenções de compra e disponibilidade dos
           fornecedores. Adira pra entrar no rateio do frete.
@@ -30,7 +30,7 @@ export default async function LotesDisponiveisPage({
           {total === 0 ? "Nenhum lote aberto no momento." : "Não há lotes nesta página."}
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {lotes.map((lote) => (
             <LoteDisponivelCard key={lote.id} lote={lote} />
           ))}

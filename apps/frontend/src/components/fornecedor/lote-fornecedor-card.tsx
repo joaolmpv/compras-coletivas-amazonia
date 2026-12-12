@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useActionState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { confirmarLote, recusarLote } from "@/lib/fornecedor-lotes-actions";
-import { STATUS_LOTE_LABEL } from "@/lib/lote-labels";
+import { STATUS_LOTE_LABEL, STATUS_LOTE_TOM } from "@/lib/lote-labels";
 import type { Lote } from "@/lib/types";
 
 // PARTE 4 (A): acao rapida de confirmar/recusar direto na lista (momento
@@ -27,13 +28,13 @@ export function LoteFornecedorCard({
   const [estadoRecusar, acaoRecusar, recusando] = useActionState(recusarLote.bind(null, lote.id), undefined);
 
   return (
-    <Card>
+    <Card className={lote.status === "CANDIDATO" ? "border-2 border-amber-300 dark:border-amber-400/40" : undefined}>
       <CardHeader>
         <CardTitle>{nomeProduto}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
         <p className="text-sm text-muted-foreground">{nomeHub}</p>
-        <p className="text-xs text-muted-foreground">{STATUS_LOTE_LABEL[lote.status] ?? lote.status}</p>
+        <Badge tom={STATUS_LOTE_TOM[lote.status]}>{STATUS_LOTE_LABEL[lote.status] ?? lote.status}</Badge>
 
         {lote.status === "CANDIDATO" && (
           <div className="flex flex-col gap-2 pt-1">

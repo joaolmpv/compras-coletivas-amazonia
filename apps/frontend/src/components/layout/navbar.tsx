@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { Leaf } from "lucide-react";
 import { getSession } from "@/lib/auth/session";
 import { logout } from "@/lib/auth/actions";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { NavLinks } from "./nav-links";
 import { NotificacoesLote } from "@/components/eventos/notificacoes-lote";
 import type { PapelUsuario } from "@/lib/types";
@@ -36,18 +38,21 @@ export async function Navbar() {
   const links = session ? LINKS_POR_PAPEL[session.role] : [];
 
   return (
-    <header className="border-b bg-background">
-      <nav className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-4">
-          <Link href="/" className="font-semibold">
-            Compras Coletivas Amazônia
+    <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <nav className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-4">
+          <Link href="/" className="mr-2 flex items-center gap-2 font-bold tracking-tight">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Leaf className="size-4" aria-hidden />
+            </span>
+            <span className="hidden sm:inline">Compras Coletivas Amazônia</span>
           </Link>
           <NavLinks links={links} />
         </div>
         <div className="flex items-center gap-3 text-sm">
           {session ? (
             <>
-              <span className="text-muted-foreground">{PAPEL_LABEL[session.role]}</span>
+              <Badge tom="info">{PAPEL_LABEL[session.role]}</Badge>
               <form action={logout}>
                 <Button type="submit" variant="ghost" size="sm">
                   Sair

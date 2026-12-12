@@ -1,6 +1,8 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { LinhaDoTempoLote } from "@/components/lotes/linha-do-tempo-lote";
 import type { BreakdownLote, Pagamento } from "@/lib/types";
-import { STATUS_LOTE_LABEL, STATUS_PAGAMENTO_LABEL } from "@/lib/lote-labels";
+import { STATUS_LOTE_LABEL, STATUS_LOTE_TOM, STATUS_PAGAMENTO_LABEL, STATUS_PAGAMENTO_TOM } from "@/lib/lote-labels";
 
 const formatadorMoeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -13,29 +15,47 @@ export function BreakdownCard({ breakdown, pagamento }: { breakdown: BreakdownLo
 
   return (
     <div className="flex flex-col gap-4">
+      {breakdown.status && <LinhaDoTempoLote status={breakdown.status} />}
+
       <Card>
         <CardHeader>
           <CardTitle>Rateio deste lote</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm">
-            Status do lote: <span className="font-medium">{STATUS_LOTE_LABEL[breakdown.status ?? ""] ?? breakdown.status}</span>
+          <p className="flex items-center gap-2 text-sm">
+            Status do lote:{" "}
+            {breakdown.status ? (
+              <Badge tom={STATUS_LOTE_TOM[breakdown.status]}>{STATUS_LOTE_LABEL[breakdown.status] ?? breakdown.status}</Badge>
+            ) : (
+              "—"
+            )}
           </p>
           <p className="text-sm">
             Custo total do frete:{" "}
-            <span className="font-medium">
+            <span className="font-semibold text-foreground">
               {breakdown.totalCost !== null ? formatadorMoeda.format(breakdown.totalCost) : "ainda não definido"}
             </span>
           </p>
 
           {breakdown.minhaLinha ? (
-            <div className="rounded-lg bg-muted/50 p-3">
-              <p className="text-sm font-medium">Minha parte</p>
-              <p className="text-sm">Quantidade: {breakdown.minhaLinha.quantidade}</p>
-              <p className="text-sm">Volume: {breakdown.minhaLinha.volumeM3.toFixed(3)} m³</p>
-              <p className="text-sm">
-                Custo: {breakdown.minhaLinha.costShare !== null ? formatadorMoeda.format(breakdown.minhaLinha.costShare) : "—"}
-              </p>
+            <div className="rounded-lg border-2 border-primary/30 bg-primary/5 p-3">
+              <p className="text-sm font-semibold text-primary">Minha parte</p>
+              <div className="mt-1 grid grid-cols-3 gap-2 text-sm">
+                <div>
+                  <p className="text-xs text-muted-foreground">Quantidade</p>
+                  <p className="font-medium">{breakdown.minhaLinha.quantidade}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Volume</p>
+                  <p className="font-medium">{breakdown.minhaLinha.volumeM3.toFixed(3)} m³</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Custo</p>
+                  <p className="font-semibold">
+                    {breakdown.minhaLinha.costShare !== null ? formatadorMoeda.format(breakdown.minhaLinha.costShare) : "—"}
+                  </p>
+                </div>
+              </div>
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">Você ainda não aderiu a este lote.</p>
@@ -70,12 +90,10 @@ export function BreakdownCard({ breakdown, pagamento }: { breakdown: BreakdownLo
         </CardHeader>
         <CardContent>
           {pagamento ? (
-            <>
-              <p className="text-sm">
-                Status: <span className="font-medium">{STATUS_PAGAMENTO_LABEL[pagamento.status]}</span>
-              </p>
-              <p className="text-sm">Valor: {formatadorMoeda.format(pagamento.valor)}</p>
-            </>
+            <div className="flex items-center justify-between">
+              <Badge tom={STATUS_PAGAMENTO_TOM[pagamento.status]}>{STATUS_PAGAMENTO_LABEL[pagamento.status]}</Badge>
+              <span className="text-lg font-semibold">{formatadorMoeda.format(pagamento.valor)}</span>
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground">Nenhum pagamento registrado ainda para este lote.</p>
           )}

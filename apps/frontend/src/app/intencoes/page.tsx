@@ -26,9 +26,9 @@ export default async function IntencoesPage({
   const nomeHubPorId = new Map(hubs.map((h) => [h.id, h.name]));
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-4 py-8">
+    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-8 px-4 py-8 sm:px-6 lg:px-8">
       <div>
-        <h1 className="text-2xl font-semibold">Minhas intenções de compra</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Minhas intenções de compra</h1>
         <p className="text-sm text-muted-foreground">
           Registre quanto você quer comprar de um produto, num hub, até uma data -- o sistema casa isso
           automaticamente com a disponibilidade dos fornecedores.
@@ -48,7 +48,7 @@ export default async function IntencoesPage({
         {intencoes.length === 0 ? (
           <p className="text-muted-foreground">Nenhuma intenção registrada ainda.</p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {intencoes.map((intencao) => (
               <IntencaoCard
                 key={intencao.id}

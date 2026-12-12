@@ -23,8 +23,8 @@ export default async function LoteDetalhePage({ params }: { params: Promise<{ id
   const pagamento = await buscarPagamento(id);
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-8">
-      <h1 className="text-2xl font-semibold">Detalhe do lote</h1>
+    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6">
+      <h1 className="text-3xl font-bold tracking-tight">Detalhe do lote</h1>
       <BreakdownCard breakdown={breakdown} pagamento={pagamento} />
     </main>
   );
