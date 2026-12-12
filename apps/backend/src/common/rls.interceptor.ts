@@ -110,17 +110,41 @@ export class RlsInterceptor implements NestInterceptor {
     const fornecedorId = role === 'app_fornecedor' ? perfilId : null;
 
     return from(
-      this.prisma.$transaction(async (tx) => {
-        this.dbContext.tx = tx;
-        await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);
-        if (compradorId) {
-          await tx.$executeRaw`SELECT set_config('app.comprador_id', ${compradorId}, true)`;
-        }
-        if (fornecedorId) {
-          await tx.$executeRaw`SELECT set_config('app.fornecedor_id', ${fornecedorId}, true)`;
-        }
-        return firstValueFrom(next.handle());
-      }),
+      this.prisma.$transaction(
+        async (tx) => {
+          this.dbContext.tx = tx;
+          await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);
+          if (compradorId) {
+            await tx.$executeRaw`SELECT set_config('app.comprador_id', ${compradorId}, true)`;
+          }
+          if (fornecedorId) {
+            await tx.$executeRaw`SELECT set_config('app.fornecedor_id', ${fornecedorId}, true)`;
+          }
+          return firstValueFrom(next.handle());
+        },
+        // Achado real (PARTE 3, seed de demonstracao contra o Supabase):
+        // o default do Prisma (maxWait 2s, timeout 5s) e pensado pra uma
+        // transacao curta e local. Desde que fechar/despachar/entregar/
+        // marcarNaoDespachado/CasamentoService.executar passaram a REUSAR
+        // esta mesma transacao por-requisicao (em vez de abrir a propria --
+        // ver nota em LotesService.fechar), o trabalho dentro dela passou
+        // a incluir varias queries SEQUENCIAIS contra um Postgres remoto.
+        // Medido de verdade (12/12/2026): cada query via Prisma, atraves
+        // do pooler do Supabase (DATABASE_URL, porta 6543, pgbouncer=true),
+        // custa ~1-2s de ida-e-volta (bem mais que os ~150-400ms de um
+        // SELECT 1 via psql direto -- overhead do proprio protocolo do
+        // Prisma sob pooler em modo transacao, nao da rede em si, nem do
+        // connection_limit=1: o mesmo teste com connection_limit=5 nao
+        // mudou a latencia por query). Um fluxo como o job de casamento
+        // (N disponibilidades x 1 query cada, so no primeiro laco) pode
+        // facilmente passar de 15s de latencia acumulada so em viagens de
+        // ida-e-volta, mesmo com poucas linhas. 60s cobre a demo com
+        // margem; NAO resolve a causa (round-trips sequenciais demais por
+        // requisicao) -- ver recomendacao em docs/estado-final.md pra
+        // reduzir isso de verdade (batelar consultas em CasamentoService)
+        // ou hospedar o backend na mesma regiao do Supabase.
+        { maxWait: 20_000, timeout: 60_000 },
+      ),
     );
   }
 
