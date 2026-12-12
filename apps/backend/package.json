@@ -21,7 +21,8 @@
     "test:rls": "bash scripts/test-rls.sh",
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "oe4:seed": "ts-node src/reputacao/seed-reputacao.ts",
-    "oe4:correlacao": "ts-node src/reputacao/analisar-correlacao.ts"
+    "oe4:correlacao": "ts-node src/reputacao/analisar-correlacao.ts",
+    "seed:demo": "ts-node scripts/seed-demo.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
