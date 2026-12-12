@@ -11,7 +11,7 @@
 Plataforma B2B para consolidação coletiva de compras de empreendedores da Amazônia Legal, com otimização de rotas de frete, banco de dados multi-ator auditável e reputação por análise de sentimento. O objetivo não é um produto em produção — é uma plataforma funcional com dados simulados e experimentos executados para defesa de TCC.
 
 **Stack:**
-- Backend: NestJS (Node 20), TypeScript, Prisma ORM
+- Backend: NestJS (Node 22 -- subido de 20 em 12/12/2026 porque a Vercel descontinuou Node 20, ver `render.yaml`/`package.json` "engines"), TypeScript, Prisma ORM
 - Banco: PostgreSQL 16+ com RLS multi-ator
 - Frontend: Next.js 16 (App Router), SSR — corrigido em 01/12/2026 (o scaffold em `apps/frontend` já estava na 16, não na 14; "Middleware" virou "Proxy" e `cookies()`/`params`/`searchParams` agora são assíncronos — ver `apps/frontend/AGENTS.md`, que exige ler `node_modules/next/dist/docs/` antes de escrever código)
 - OE1 (experimento): Python 3, DEAP, scikit-learn

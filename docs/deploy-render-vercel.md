@@ -26,6 +26,14 @@ Você já tem o Supabase configurado (`DATABASE_URL`/`DIRECT_URL` no seu
 `apps/backend/.env` local, `connection_limit=5`) — são os MESMOS valores que vão
 pro Render, não crie um banco novo.
 
+**Node 22** nos dois ambientes (13/12/2026: subido de 20 pra 22 porque a Vercel
+descontinuou a 20 nas configurações de projeto — só oferece 22, 24 ou 26 hoje).
+`apps/backend/package.json` e `apps/frontend/package.json` já fixam
+`"engines": {"node": "22.x"}`, e `render.yaml` já declara `NODE_VERSION=22` — não
+precisa configurar nada a mais pra isso no dashboard do Render. No Vercel, confirme
+que o projeto está em Node 22.x nas configurações (Settings → General → Node.js
+Version) — já é o que você ajustou.
+
 ---
 
 ## Passo 1 — Backend no Render

@@ -16,7 +16,7 @@ services:
     healthCheckPath: /
     envVars:
       - key: NODE_VERSION
-        value: "20"
+        value: "22"
       # Secrets -- sync: false = Render pede o valor manualmente no
       # dashboard na primeira vez (nunca fica neste arquivo, que e
       # versionado). Use os MESMOS valores já configurados no seu
