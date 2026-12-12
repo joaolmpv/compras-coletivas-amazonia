@@ -1,31 +1,21 @@
-version: "3.9"
-
 services:
   postgres:
-    image: postgres:15
-    container_name: compras_coletivas_db
+    image: postgres:16-alpine
+    container_name: tcc_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: compras
-      POSTGRES_PASSWORD: compras_dev_password
-      POSTGRES_DB: compras_coletivas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_DB: tcc_db
     ports:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U compras"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 5s
       retries: 5
-
-  rabbitmq:
-    image: rabbitmq:3-management
-    container_name: compras_coletivas_mq
-    restart: unless-stopped
-    ports:
-      - "5672:5672"
-      - "15672:15672"
 
 volumes:
   pgdata:
