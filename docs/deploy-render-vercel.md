@@ -1,11 +1,14 @@
 # Deploy pra defesa — backend no Render, frontend no Vercel
 
-> **Status real nesta data**: configuração do repositório pronta (`render.yaml`,
-> variáveis de ambiente confirmadas, código verificado compatível). **Nenhum deploy
-> foi executado ainda** — abrir conta/serviço no Render e no Vercel exige login
-> numa conta sua (GitHub, e-mail), que esta sessão não tem como fazer. Este
-> documento é o passo a passo pra você executar (10-15 min), e a seção final lista
-> exatamente o que eu faço depois que você me der as duas URLs.
+> **Status (13/12/2026): hospedado e verificado ponta-a-ponta.**
+> Backend: https://compras-coletivas-backend.onrender.com
+> Frontend: https://compras-coletivas-amazonia.vercel.app
+> Deploy criado pelo usuário via dashboard (login em conta própria, fora do
+> alcance desta sessão); verificação pós-deploy (seed contra produção, auditoria,
+> reachability do frontend) feita por aqui — números reais em
+> `docs/estado-final.md` ("Atualização 13/12/2026 — hospedagem real pra
+> defesa"). Este documento continua valendo como runbook caso precise recriar
+> ou redeployar algum dos dois serviços.
 
 ## Arquitetura do deploy
 
@@ -117,26 +120,30 @@ as notificações continuam chegando, só com um corte breve e invisível a cada
 
 ---
 
-## Passo 3 — Verificação ponta-a-ponta (depois que as duas URLs existirem)
+## Passo 3 — Verificação ponta-a-ponta ✅ feito (13/12/2026)
 
-**Isto eu faço daqui, depois que você me der as duas URLs** (não preciso de conta
-nova pra isso — só preciso que os serviços já estejam no ar):
+1. ✅ `curl` no backend do Render — `GET /` responde 200
+2. ✅ Achado real antes do seed: o Supabase tinha dados residuais de sessões de
+   teste anteriores (26 `Fornecedor`, 6 `Comprador`, 3 `Produto`, 1
+   `HubLogistico`, prefixo `e2e-*`) — removidos manualmente com confirmação do
+   usuário (ação destrutiva contra "produção", ainda que 100% lixo de teste
+   identificável). `LogAuditoria` **não pôde** ser limpa — o trigger
+   append-only bloqueou até o `postgres` superusuário, confirmando que a
+   proteção (E1/E6) é real, não só de privilégio
+3. ✅ `npm run seed:demo` rodado com `SEED_API_URL` apontando pro Render — sem
+   erro: hub, admin, 3 compradores, 2 fornecedores, 6 produtos, job de
+   casamento, as 6 transições de estado, reputação
+4. ✅ `GET /admin/auditoria/verificar` no Render: `integra: true`, 607 linhas
+5. ✅ Frontend no Vercel consumindo o backend real (catálogo mostra os produtos
+   do seed) e `exigirSessao()` redirecionando pra `/login` sem sessão
 
-1. `curl` no backend do Render pra confirmar que está respondendo (`GET /`)
-2. Rodar `npm run seed:demo` da minha sessão, com `SEED_API_URL` apontando pra URL
-   do Render — os passos de Prisma direto do script continuam usando o
-   `DATABASE_URL`/`DIRECT_URL` do Supabase que já tenho
-3. Confirmar `GET /admin/auditoria/verificar` no backend do Render retornando
-   `integra: true`
-4. `curl`/verificação estrutural no frontend do Vercel (sem navegador — mesma
-   limitação de sempre, ver `docs/verificacao-visual-parte4.md`), confirmando que
-   as páginas carregam e redirecionam corretamente pra `/login` quando sem sessão
+Detalhamento completo: `docs/estado-final.md` ("Atualização 13/12/2026 —
+hospedagem real pra defesa").
 
-## Passo 4 — Atualizar a documentação com as URLs reais
+## Passo 4 — Atualizar a documentação com as URLs reais ✅ feito
 
-Depois do passo 3 confirmado, atualizo `docs/roteiro-demo.md` (credenciais e
-passo a passo já valem pra produção, só troca a URL base) e
-`docs/estado-final.md` com as duas URLs finais e os números reais da verificação.
+`docs/roteiro-demo.md` e `docs/estado-final.md` atualizados com as duas URLs
+finais e os números reais da verificação (passo 3 acima).
 
 ---
 

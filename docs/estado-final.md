@@ -483,3 +483,58 @@ externa") prova, contra um backend de verdade (não mockado):
 Teste passou sem nenhuma alteração em `auth.service.ts` — por isso o
 código não foi tocado (regra da PARTE 4: "corrigir só se o teste
 falhar").
+
+---
+
+## Atualização (13/12/2026 — hospedagem real pra defesa)
+
+**Status: hospedado e verificado ponta-a-ponta.** Backend no Render (free),
+frontend no Vercel (hobby), ambos conectados ao mesmo Supabase já em uso
+(`connection_limit=5`).
+
+| | URL |
+|---|---|
+| Frontend | https://compras-coletivas-amazonia.vercel.app |
+| Backend | https://compras-coletivas-backend.onrender.com |
+
+Deploy criado pelo usuário via dashboard de cada plataforma (ver
+`docs/deploy-render-vercel.md`) — esta sessão não tem acesso a contas externas pra
+fazer isso sozinha. Depois das URLs existirem, verificação feita por aqui:
+
+1. **Achado real antes do seed**: o Supabase (reusado de sessões de teste
+   anteriores desta mesma sessão) tinha dados residuais de e2e que nunca foram
+   limpos — 26 `Fornecedor`, 6 `Comprador`, 3 `Produto`, 1 `HubLogistico`, 3
+   `Usuario`, 1 `SessaoRefreshToken`, todos com prefixo `e2e-*`/nomes de teste
+   (não o prefixo `DEMO` do seed de demonstração, que tem limpeza própria). Isso
+   apareceria no catálogo público durante a defesa. Removido manualmente (com
+   confirmação explícita do usuário antes — ação destrutiva contra o banco de
+   "produção", mesmo sendo 100% lixo de teste identificável).
+2. **`LogAuditoria` provou ser append-only de verdade**: a tentativa de limpar
+   essa tabela falhou com o erro do próprio trigger do banco — `"LogAuditoria e
+   append-only: DELETE em LogAuditoria nao e permitido"` — mesmo autenticado como
+   `postgres` (superusuário) via `DIRECT_URL`. Confirma que a proteção (E1/E6) é
+   de verdade a nível de trigger, não só de `REVOKE` de privilégio (que não
+   afetaria o superusuário) — as 577 linhas antigas continuam no banco, mas são
+   só histórico interno, não aparecem em tela nenhuma, e não impedem a cadeia de
+   hash de continuar íntegra a partir delas.
+3. **`npm run seed:demo` rodado contra o backend do Render de verdade**
+   (`SEED_API_URL=https://compras-coletivas-backend.onrender.com`) — completou
+   sem nenhum erro: hub, admin, 3 compradores, 2 fornecedores, 6 produtos, job de
+   casamento (6 `CANDIDATO`), as 6 transições de estado, reputação calculada.
+   Confirma que o fix do deadlock (`connection_limit=5`, PARTE 4) funciona de
+   verdade contra um backend hospedado de verdade, não só localmente apontando
+   pro Supabase.
+4. **`GET /admin/auditoria/verificar` contra o Render**: `{"totalLinhas":607,
+   "integra":true,"primeiraQuebraId":null,"detalhe":null}` — 577 linhas antigas
+   (item 2) + ~30 novas do seed, cadeia íntegra.
+5. **Frontend no Vercel consumindo o backend real**: `GET /` mostra os produtos
+   do seed ("DEMO Farinha (candidato)", "DEMO Castanha (aberto)", etc.) —
+   confirma `NEXT_PUBLIC_API_URL` configurado certo. Rotas protegidas
+   (`/fornecedor/lotes`, `/admin`) redirecionam pra `/login` sem sessão —
+   `exigirSessao()` funciona igual em produção.
+
+**Não verificado** (mesma limitação de sempre, sem navegador nesta sessão): o
+clique real nos botões de transição (PARTE 4 A) e a conexão SSE funcionando de
+verdade no Vercel (o `maxDuration=60` já está declarado, mas o comportamento de
+reconexão a cada ~60s só é visível olhando a tela) — ver
+`docs/verificacao-visual-parte4.md`, agora valendo pra esta URL hospedada também.

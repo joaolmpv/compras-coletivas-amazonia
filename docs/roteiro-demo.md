@@ -4,19 +4,33 @@ Passo a passo pra demonstrar a plataforma ao vivo. Cobre o caminho que o CLAUDE.
 prioriza: cadastro, descoberta de lote, adesão, rateio transparente, fechamento,
 avaliação e reputação.
 
-**Antes de tudo**, popule o ambiente com dados determinísticos (ver
-[`../apps/backend/README.md`](../apps/backend/README.md#seed-de-demonstração)):
+## URLs da defesa (hospedado, 13/12/2026)
+
+| | URL |
+|---|---|
+| Frontend (Vercel) | https://compras-coletivas-amazonia.vercel.app |
+| Backend (Render) | https://compras-coletivas-backend.onrender.com |
+
+Use o frontend durante a demonstração — é a única URL que a banca precisa ver. A
+URL do backend só serve pra conferir diretamente (`curl`) se algo parecer errado na
+tela. **Plano Free do Render dorme após inatividade** (~30-60s pra "acordar" na
+primeira requisição) — acesse qualquer página do frontend uns 5 minutos antes de
+começar pra garantir que o backend já esteja desperto. Detalhes completos do deploy:
+[`deploy-render-vercel.md`](./deploy-render-vercel.md).
+
+**Antes da demonstração**, já populei o ambiente hospedado com os dados
+determinísticos abaixo — não precisa rodar o seed de novo, a menos que queira
+dados frescos (as credenciais continuam as mesmas; os IDs dos lotes mudam a cada
+execução). Se precisar rodar de novo (da sua máquina, contra o Render):
 
 ```bash
 cd apps/backend
-npm run start:dev &                 # backend tem que estar rodando
-SEED_API_URL=http://localhost:3000 npm run seed:demo
+SEED_API_URL=https://compras-coletivas-backend.onrender.com npm run seed:demo
 ```
 
-O script imprime no terminal as credenciais e os IDs dos 6 lotes criados (um por
-estado). **Anote esses IDs antes de começar** — eles mudam a cada execução do seed
-(não são fixos como as credenciais). Se o seed já rodou antes, rodar de novo é seguro
-(limpa e recria do zero).
+(precisa de `DATABASE_URL`/`DIRECT_URL` do Supabase no seu `.env` local, mesmos
+valores de produção — o script faz algumas operações via Prisma direto, ver
+`apps/backend/README.md`)
 
 ## O que é clicável na interface (PARTE 4)
 
