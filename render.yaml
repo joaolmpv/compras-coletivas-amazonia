@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: compras-coletivas-backend
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: apps/backend
+    # Prisma precisa gerar o client (postinstall as vezes nao roda sob
+    # --omit=dev do Render) e DIRECT_URL (porta 5432, bypassa o pooler em
+    # modo transacao) pra aplicar migrations pendentes antes do deploy
+    # novo receber trafego -- combinado aqui no buildCommand (nao em
+    # preDeployCommand) de proposito: esse recurso e so dos planos pagos
+    # do Render, o Free não tem.
+    buildCommand: npm install && npx prisma generate && npx prisma migrate deploy && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Secrets -- sync: false = Render pede o valor manualmente no
+      # dashboard na primeira vez (nunca fica neste arquivo, que e
+      # versionado). Use os MESMOS valores já configurados no seu
+      # apps/backend/.env local (Supabase, connection_limit=5 -- ver
+      # docs/estado-final.md "PARTE 4" pro porque desse valor).
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      # Não-secrets, com os mesmos defaults do .env.example -- pode
+      # ajustar no dashboard sem tocar neste arquivo.
+      - key: JWT_EXPIRES_IN
+        value: 15m
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 7d
+      - key: THROTTLE_TTL_MS
+        value: "60000"
+      - key: THROTTLE_LIMIT
+        value: "120"
+      - key: THROTTLE_AUTH_TTL_MS
+        value: "60000"
+      - key: THROTTLE_AUTH_LIMIT
+        value: "10"
