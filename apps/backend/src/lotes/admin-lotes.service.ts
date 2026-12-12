@@ -1,6 +1,7 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { DbContextService } from '../common/db-context.service';
 import { AppException } from '../common/app-exception';
+import { paginar, skipTake, type Paginado, type PaginacaoQuery } from '../common/pagination';
 
 /** Breakdown para app_admin -- sem anonimizacao (D-E: admin ve tudo por
  * design) e sem app.comprador_id de sessao, entao nao reusa
@@ -11,6 +12,42 @@ import { AppException } from '../common/app-exception';
 @Injectable()
 export class AdminLotesService {
   constructor(@Inject(DbContextService) private readonly dbContext: DbContextService) {}
+
+  /** Tela admin (frontend) -- lista TODOS os lotes, qualquer fornecedor
+   * (D-E: admin ve tudo), com nome de produto/hub (include direto, mesmo
+   * GRANT de breakdown) e nome do fornecedor (migration 20261212100000,
+   * join manual em TS porque Lote nunca navega a relacao
+   * produtoFornecedor por fora de checagem de FK composta). */
+  async listar(query: PaginacaoQuery): Promise<Paginado<unknown>> {
+    const tx = this.dbContext.getTx();
+    const { skip, take } = skipTake(query);
+    const [items, total] = await Promise.all([
+      tx.lote.findMany({
+        skip,
+        take,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          produto: { select: { name: true, unidadeComercial: true } },
+          hub: { select: { name: true, city: true } },
+        },
+      }),
+      tx.lote.count(),
+    ]);
+
+    const fornecedorIds = [...new Set(items.map((l) => l.fornecedorId))];
+    const fornecedores = await tx.fornecedor.findMany({
+      where: { id: { in: fornecedorIds } },
+      select: { id: true, name: true, reputationScore: true },
+    });
+    const fornecedorPorId = new Map(fornecedores.map((f) => [f.id, f]));
+
+    const comFornecedor = items.map((lote) => ({
+      ...lote,
+      fornecedor: fornecedorPorId.get(lote.fornecedorId) ?? null,
+    }));
+
+    return paginar(comFornecedor, total, query);
+  }
 
   async breakdown(loteId: string) {
     const tx = this.dbContext.getTx();

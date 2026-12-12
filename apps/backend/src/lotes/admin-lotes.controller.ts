@@ -1,9 +1,11 @@
-import { Controller, Get, Inject, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Inject, Param, Query, UseGuards } from '@nestjs/common';
 import { AdminLotesService } from './admin-lotes.service';
 import { DbRoleMeta } from '../common/db-role.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../common/roles.guard';
 import { Roles } from '../common/roles.decorator';
+import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { PaginacaoQuerySchema, type PaginacaoQuery } from '../common/pagination';
 
 // Path proprio ("/admin/lotes", nao "/lotes") -- primeira rota admin da
 // aplicacao. Nao reusa "/lotes/:id/breakdown": @DbRoleMeta e fixo por
@@ -15,6 +17,11 @@ import { Roles } from '../common/roles.decorator';
 @DbRoleMeta('app_admin')
 export class AdminLotesController {
   constructor(@Inject(AdminLotesService) private readonly adminLotes: AdminLotesService) {}
+
+  @Get()
+  listar(@Query(new ZodValidationPipe(PaginacaoQuerySchema)) query: PaginacaoQuery) {
+    return this.adminLotes.listar(query);
+  }
 
   @Get(':id/breakdown')
   breakdown(@Param('id') id: string) {
