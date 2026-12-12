@@ -1,7 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { Prisma, type StatusLote } from '@prisma/client';
 import { DbContextService } from '../common/db-context.service';
-import { PrismaService } from '../prisma/prisma.service';
 import { AppException } from '../common/app-exception';
 import { paginar, skipTake, type Paginado } from '../common/pagination';
 import type { ListarLotesQuery } from './dto/lote.dto';
@@ -12,7 +11,6 @@ import { EventosLoteService } from '../eventos/eventos-lote.service';
 export class LotesService {
   constructor(
     @Inject(DbContextService) private readonly dbContext: DbContextService,
-    @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditoriaService) private readonly auditoria: AuditoriaService,
     @Inject(EventosLoteService) private readonly eventos: EventosLoteService,
   ) {}
@@ -128,86 +126,93 @@ export class LotesService {
    * advisory por loteId de aderir() -- quem pegar primeiro, o outro so
    * segue depois do commit/rollback de quem pegou primeiro, entao o
    * SELECT abaixo sempre reflete TODO PedidoLote que foi aceito antes
-   * deste fechamento. */
+   * deste fechamento.
+   *
+   * Achado real (PARTE 3, seed de demonstracao contra o Supabase):
+   * abrir uma transacao PROPRIA aqui (this.prisma.$transaction) deadlockava
+   * sob DATABASE_URL com connection_limit=1 -- a transacao por-requisicao
+   * do RlsInterceptor ja segura a unica conexao do pool, e esta abria uma
+   * SEGUNDA. Fix: reusa a transacao da requisicao (this.dbContext.getTx()),
+   * trocando de role nela -- mesmo padrao de confirmar/recusar. O advisory
+   * lock passa a ser liberado so no commit da transacao da requisicao
+   * (nao mais no fim deste metodo), o que e so MAIS conservador, nunca
+   * menos seguro. */
   async fechar(id: string, atorId: string) {
     await this.exigirStatus(id, 'ABERTO');
-    let compradorIds: string[] = [];
+    const tx = this.dbContext.getTx();
+    await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
 
-    const atualizado = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
-
-      const lote = await tx.lote.findUniqueOrThrow({
-        where: { id },
-        include: { hub: true, produto: true, pedidosLote: true },
-      });
-
-      const totalVolumeM3 = lote.pedidosLote.reduce(
-        (acc, p) => acc + p.quantidade * lote.produto.volumePorUnidadeM3,
-        0,
-      );
-      const totalCost = lote.hub.fixedDispatchCost + lote.hub.variableCostPerM3 * totalVolumeM3;
-
-      try {
-        const atualizado = await tx.lote.update({ where: { id }, data: { status: 'FECHADO', totalCost } });
-
-        for (const pedido of lote.pedidosLote) {
-          const volumeM3 = pedido.quantidade * lote.produto.volumePorUnidadeM3;
-          const costShare = totalVolumeM3 > 0 ? (volumeM3 / totalVolumeM3) * totalCost : 0;
-          await tx.pedidoLote.update({ where: { id: pedido.id }, data: { costShare } });
-          await tx.pagamento.create({
-            data: { pedidoLoteId: pedido.id, status: 'RETIDO', valor: costShare },
-          });
-        }
-
-        await this.auditoria.registrar(tx, {
-          entidade: 'Lote',
-          entidadeId: id,
-          acao: 'FECHAR',
-          atorId,
-          dadosDepois: { status: atualizado.status, totalCost: atualizado.totalCost },
-        });
-
-        compradorIds = [...new Set(lote.pedidosLote.map((p) => p.compradorId))];
-        return atualizado;
-      } catch (err) {
-        throw this.mapErro(err);
-      }
+    const lote = await tx.lote.findUniqueOrThrow({
+      where: { id },
+      include: { hub: true, produto: true, pedidosLote: true },
     });
 
-    // E7 (SSE) -- SO depois do commit (await acima ja resolveu) -- os
-    // participantes de verdade (PedidoLote), nao mais as intencoes (a
-    // partir de ABERTO, quem conta e quem aderiu).
+    const totalVolumeM3 = lote.pedidosLote.reduce(
+      (acc, p) => acc + p.quantidade * lote.produto.volumePorUnidadeM3,
+      0,
+    );
+    const totalCost = lote.hub.fixedDispatchCost + lote.hub.variableCostPerM3 * totalVolumeM3;
+
+    let atualizado;
+    let compradorIds: string[] = [];
+    try {
+      atualizado = await tx.lote.update({ where: { id }, data: { status: 'FECHADO', totalCost } });
+
+      for (const pedido of lote.pedidosLote) {
+        const volumeM3 = pedido.quantidade * lote.produto.volumePorUnidadeM3;
+        const costShare = totalVolumeM3 > 0 ? (volumeM3 / totalVolumeM3) * totalCost : 0;
+        await tx.pedidoLote.update({ where: { id: pedido.id }, data: { costShare } });
+        await tx.pagamento.create({
+          data: { pedidoLoteId: pedido.id, status: 'RETIDO', valor: costShare },
+        });
+      }
+
+      await this.auditoria.registrar(tx, {
+        entidade: 'Lote',
+        entidadeId: id,
+        acao: 'FECHAR',
+        atorId,
+        dadosDepois: { status: atualizado.status, totalCost: atualizado.totalCost },
+      });
+
+      compradorIds = [...new Set(lote.pedidosLote.map((p) => p.compradorId))];
+    } catch (err) {
+      throw this.mapErro(err);
+    }
+
+    // E7 (SSE) -- os participantes de verdade (PedidoLote), nao mais as
+    // intencoes (a partir de ABERTO, quem conta e quem aderiu).
     this.emitirEvento({ loteId: id, status: atualizado.status, compradorIds, fornecedorId: atualizado.fornecedorId });
     return atualizado;
   }
 
   /** FECHADO -> DESPACHADO. Sem efeito em Pagamento/Repasse -- so marca
-   * quando o despacho aconteceu (simulado). */
+   * quando o despacho aconteceu (simulado). Reusa a transacao da
+   * requisicao (ver nota em fechar() pro bug de deadlock que isso evita). */
   async despachar(id: string, atorId: string) {
     await this.exigirStatus(id, 'FECHADO');
-    let compradorIds: string[] = [];
+    const tx = this.dbContext.getTx();
+    await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
 
-    const atualizado = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
-      try {
-        const atualizado = await tx.lote.update({
-          where: { id },
-          data: { status: 'DESPACHADO', dispatchDate: new Date() },
-        });
-        await this.auditoria.registrar(tx, {
-          entidade: 'Lote',
-          entidadeId: id,
-          acao: 'DESPACHAR',
-          atorId,
-          dadosDepois: { status: atualizado.status, dispatchDate: atualizado.dispatchDate },
-        });
-        compradorIds = await this.compradoresParticipantes(tx, id);
-        return atualizado;
-      } catch (err) {
-        throw this.mapErro(err);
-      }
-    });
+    let atualizado;
+    let compradorIds: string[] = [];
+    try {
+      atualizado = await tx.lote.update({
+        where: { id },
+        data: { status: 'DESPACHADO', dispatchDate: new Date() },
+      });
+      await this.auditoria.registrar(tx, {
+        entidade: 'Lote',
+        entidadeId: id,
+        acao: 'DESPACHAR',
+        atorId,
+        dadosDepois: { status: atualizado.status, dispatchDate: atualizado.dispatchDate },
+      });
+      compradorIds = await this.compradoresParticipantes(tx, id);
+    } catch (err) {
+      throw this.mapErro(err);
+    }
 
     this.emitirEvento({ loteId: id, status: atualizado.status, compradorIds, fornecedorId: atualizado.fornecedorId });
     return atualizado;
@@ -217,43 +222,44 @@ export class LotesService {
    * libera os Pagamento RETIDO deste lote e cria o Repasse agregado pro
    * fornecedor (D-B/design-backend.md 5.2: Repasse nasce quando o Lote
    * entra ENTREGUE). E o que desbloqueia POST /avaliacoes de verdade
-   * (fn_avaliacao_requer_entregue exige Lote ENTREGUE). */
+   * (fn_avaliacao_requer_entregue exige Lote ENTREGUE). Reusa a transacao
+   * da requisicao (ver nota em fechar() pro bug de deadlock que isso
+   * evita). */
   async entregar(id: string, atorId: string) {
     await this.exigirStatus(id, 'DESPACHADO');
+    const tx = this.dbContext.getTx();
+    await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+
+    let lote;
     let compradorIds: string[] = [];
+    try {
+      lote = await tx.lote.update({ where: { id }, data: { status: 'ENTREGUE' } });
 
-    const lote = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
-      try {
-        const lote = await tx.lote.update({ where: { id }, data: { status: 'ENTREGUE' } });
+      const pedidos = await tx.pedidoLote.findMany({ where: { loteId: id } });
+      const pedidoIds = pedidos.map((p) => p.id);
+      await tx.pagamento.updateMany({
+        where: { pedidoLoteId: { in: pedidoIds }, status: 'RETIDO' },
+        data: { status: 'LIBERADO' },
+      });
 
-        const pedidos = await tx.pedidoLote.findMany({ where: { loteId: id } });
-        const pedidoIds = pedidos.map((p) => p.id);
-        await tx.pagamento.updateMany({
-          where: { pedidoLoteId: { in: pedidoIds }, status: 'RETIDO' },
-          data: { status: 'LIBERADO' },
-        });
+      const pagamentos = await tx.pagamento.findMany({ where: { pedidoLoteId: { in: pedidoIds } } });
+      const valorTotal = pagamentos.reduce((acc, p) => acc + p.valor, 0);
+      const repasse = await tx.repasse.create({
+        data: { loteId: id, fornecedorId: lote.fornecedorId, valorTotal, status: 'AGUARDANDO' },
+      });
 
-        const pagamentos = await tx.pagamento.findMany({ where: { pedidoLoteId: { in: pedidoIds } } });
-        const valorTotal = pagamentos.reduce((acc, p) => acc + p.valor, 0);
-        const repasse = await tx.repasse.create({
-          data: { loteId: id, fornecedorId: lote.fornecedorId, valorTotal, status: 'AGUARDANDO' },
-        });
+      await this.auditoria.registrar(tx, {
+        entidade: 'Lote',
+        entidadeId: id,
+        acao: 'ENTREGAR',
+        atorId,
+        dadosDepois: { status: lote.status, repasseId: repasse.id, valorTotal: repasse.valorTotal },
+      });
 
-        await this.auditoria.registrar(tx, {
-          entidade: 'Lote',
-          entidadeId: id,
-          acao: 'ENTREGAR',
-          atorId,
-          dadosDepois: { status: lote.status, repasseId: repasse.id, valorTotal: repasse.valorTotal },
-        });
-
-        compradorIds = [...new Set(pedidos.map((p) => p.compradorId))];
-        return lote;
-      } catch (err) {
-        throw this.mapErro(err);
-      }
-    });
+      compradorIds = [...new Set(pedidos.map((p) => p.compradorId))];
+    } catch (err) {
+      throw this.mapErro(err);
+    }
 
     this.emitirEvento({ loteId: id, status: lote.status, compradorIds, fornecedorId: lote.fornecedorId });
     return lote;
@@ -262,39 +268,40 @@ export class LotesService {
   /** FECHADO -> CANCELADO (FORNECEDOR_NAO_DESPACHOU) -- fornecedor fechou
    * o lote (escrow ja criado) mas nao despachou de fato. Reembolsa os
    * Pagamento RETIDO. E o outro caminho que libera avaliacao (so este
-   * motivo especifico, ver enum MotivoCancelamento). */
+   * motivo especifico, ver enum MotivoCancelamento). Reusa a transacao
+   * da requisicao (ver nota em fechar() pro bug de deadlock que isso
+   * evita). */
   async marcarNaoDespachado(id: string, atorId: string) {
     await this.exigirStatus(id, 'FECHADO');
+    const tx = this.dbContext.getTx();
+    await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+
+    let lote;
     let compradorIds: string[] = [];
+    try {
+      lote = await tx.lote.update({
+        where: { id },
+        data: { status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU' },
+      });
 
-    const lote = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
-      try {
-        const lote = await tx.lote.update({
-          where: { id },
-          data: { status: 'CANCELADO', motivoCancelamento: 'FORNECEDOR_NAO_DESPACHOU' },
-        });
+      const pedidos = await tx.pedidoLote.findMany({ where: { loteId: id } });
+      await tx.pagamento.updateMany({
+        where: { pedidoLoteId: { in: pedidos.map((p) => p.id) }, status: 'RETIDO' },
+        data: { status: 'REEMBOLSADO' },
+      });
 
-        const pedidos = await tx.pedidoLote.findMany({ where: { loteId: id } });
-        await tx.pagamento.updateMany({
-          where: { pedidoLoteId: { in: pedidos.map((p) => p.id) }, status: 'RETIDO' },
-          data: { status: 'REEMBOLSADO' },
-        });
+      await this.auditoria.registrar(tx, {
+        entidade: 'Lote',
+        entidadeId: id,
+        acao: 'MARCAR_NAO_DESPACHADO',
+        atorId,
+        dadosDepois: { status: lote.status, motivoCancelamento: lote.motivoCancelamento },
+      });
 
-        await this.auditoria.registrar(tx, {
-          entidade: 'Lote',
-          entidadeId: id,
-          acao: 'MARCAR_NAO_DESPACHADO',
-          atorId,
-          dadosDepois: { status: lote.status, motivoCancelamento: lote.motivoCancelamento },
-        });
-
-        compradorIds = [...new Set(pedidos.map((p) => p.compradorId))];
-        return lote;
-      } catch (err) {
-        throw this.mapErro(err);
-      }
-    });
+      compradorIds = [...new Set(pedidos.map((p) => p.compradorId))];
+    } catch (err) {
+      throw this.mapErro(err);
+    }
 
     this.emitirEvento({
       loteId: id,

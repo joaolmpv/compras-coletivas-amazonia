@@ -35,36 +35,55 @@ function obterPrismaStandalone(): PrismaClient {
  * (`SET LOCAL ROLE`), mesmo padrao de `CasamentoService.executar` e
  * `LotesService.fechar` -- precisa do GRANT/politica da migration
  * `20261208100000_app_service_grants_reputacao`. */
-export async function calcularReputacao(fornecedorId: string, prismaExterno?: PrismaClient): Promise<void> {
+export async function calcularReputacao(
+  fornecedorId: string,
+  prismaExterno?: PrismaClient,
+): Promise<void> {
   const prisma = prismaExterno ?? obterPrismaStandalone();
 
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
 
-    const metricas = await calcularMetricas(tx, fornecedorId);
+      const metricas = await calcularMetricas(tx, fornecedorId);
 
-    const avaliacoes = await tx.avaliacao.findMany({
-      where: { fornecedorId },
-      select: { id: true, comment: true },
-    });
+      const avaliacoes = await tx.avaliacao.findMany({
+        where: { fornecedorId },
+        select: { id: true, comment: true },
+      });
 
-    let somaSentimento = 0;
-    for (const avaliacao of avaliacoes) {
-      // Sem comentario (campo opcional) -- neutro, nao tem texto pra
-      // analisar; nao e uma falha da API, por isso nao loga nada.
-      const score = avaliacao.comment ? await analisarSentimento(avaliacao.comment) : 0.5;
-      await tx.avaliacao.update({ where: { id: avaliacao.id }, data: { sentimentScore: score } });
-      somaSentimento += score;
-    }
-    const mediaSentimento = avaliacoes.length > 0 ? somaSentimento / avaliacoes.length : 0.5;
+      let somaSentimento = 0;
+      for (const avaliacao of avaliacoes) {
+        // Sem comentario (campo opcional) -- neutro, nao tem texto pra
+        // analisar; nao e uma falha da API, por isso nao loga nada.
+        const score = avaliacao.comment
+          ? await analisarSentimento(avaliacao.comment)
+          : 0.5;
+        await tx.avaliacao.update({
+          where: { id: avaliacao.id },
+          data: { sentimentScore: score },
+        });
+        somaSentimento += score;
+      }
+      const mediaSentimento =
+        avaliacoes.length > 0 ? somaSentimento / avaliacoes.length : 0.5;
 
-    const score =
-      PESOS.taxaEntrega * metricas.taxaEntrega +
-      PESOS.indiceNaoCancelamento * metricas.indiceNaoCancelamento +
-      PESOS.pontualidadeDespacho * metricas.pontualidadeDespacho +
-      PESOS.taxaResposta * metricas.taxaResposta +
-      PESOS.sentimento * mediaSentimento;
+      const score =
+        PESOS.taxaEntrega * metricas.taxaEntrega +
+        PESOS.indiceNaoCancelamento * metricas.indiceNaoCancelamento +
+        PESOS.pontualidadeDespacho * metricas.pontualidadeDespacho +
+        PESOS.taxaResposta * metricas.taxaResposta +
+        PESOS.sentimento * mediaSentimento;
 
-    await tx.fornecedor.update({ where: { id: fornecedorId }, data: { reputationScore: score } });
-  });
+      await tx.fornecedor.update({
+        where: { id: fornecedorId },
+        data: { reputationScore: score },
+      });
+    },
+    // Mesmo achado de latencia real contra o Supabase documentado em
+    // RlsInterceptor (analisarSentimento por avaliacao + varias queries
+    // sequenciais facilmente passam do default de 5s do Prisma sob a
+    // latencia medida do pooler).
+    { maxWait: 20_000, timeout: 60_000 },
+  );
 }

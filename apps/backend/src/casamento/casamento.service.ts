@@ -28,10 +28,28 @@ export type ResultadoCasamento = {
 };
 
 /** D-B: cruza IntencaoCompra ATIVA x DisponibilidadeFornecedor vigente e
- * cria Lote CANDIDATO quando viavel. Transacao PROPRIA (nao a de uma
- * requisicao HTTP) -- mesmo padrao de AuthService.revogarFamiliaIndependente
- * -- porque corre tanto via @Cron (sem requisicao nenhuma) quanto via
- * disparo manual do admin. */
+ * cria Lote CANDIDATO quando viavel.
+ *
+ * Achado real (PARTE 3, seed de demonstração contra o Supabase de
+ * verdade): `executar()` abria SEMPRE uma transação PRÓPRIA
+ * (`this.prisma.$transaction(...)`), mesmo quando chamado de dentro de
+ * uma requisição HTTP que já está dentro da transação por-requisição do
+ * `RlsInterceptor` -- com `DATABASE_URL` usando `connection_limit=1`
+ * (pooler-safe, decisão do D1), a transação OUTER already segura a
+ * única conexão do pool, e a transação INNER nunca consegue uma segunda
+ * -- deadlock, resolvido só pelo timeout do Prisma ("Unable to start a
+ * transaction in the given time"). Reproduzido de verdade chamando
+ * `POST /admin/casamento/executar` contra o Supabase.
+ *
+ * Fix: `executar(txExterno?)` -- quando chamado de dentro de uma
+ * requisição (`CasamentoController` passa `dbContext.getTx()`), REUSA
+ * essa mesma transação (troca de role nela, mesmo padrão já usado em
+ * `LotesService.confirmar`/`recusar`) em vez de abrir uma nova. Só abre
+ * transação própria quando não há nenhuma pra reusar -- o caso do
+ * `@Cron`, que roda sem requisição HTTP nenhuma (daí o nome continuar
+ * "transação PRÓPRIA" nesse caminho, mesmo padrão de
+ * `AuthService.revogarFamiliaIndependente`, que PRECISA continuar
+ * independente -- não é o mesmo bug, ver docs/estado-final.md). */
 @Injectable()
 export class CasamentoService {
   private readonly logger = new Logger(CasamentoService.name);
@@ -51,10 +69,10 @@ export class CasamentoService {
     );
   }
 
-  async executar(): Promise<ResultadoCasamento> {
+  async executar(txExterno?: Prisma.TransactionClient): Promise<ResultadoCasamento> {
     const criados: Array<{ loteId: string; fornecedorId: string }> = [];
 
-    const resultado = await this.prisma.$transaction(async (tx) => {
+    const rodar = async (tx: Prisma.TransactionClient) => {
       await tx.$executeRawUnsafe('SET LOCAL ROLE app_service');
 
       const candidatos = await this.montarCandidatos(tx);
@@ -68,7 +86,9 @@ export class CasamentoService {
       }
 
       return { lotesCriados, descartadosPorCapacidade: descartados.length };
-    });
+    };
+
+    const resultado = txExterno ? await rodar(txExterno) : await this.prisma.$transaction(rodar);
 
     // E7 (SSE) -- so depois do commit da transacao (await acima ja
     // resolveu). Fornecedor e quem precisa saber: ha um CANDIDATO novo

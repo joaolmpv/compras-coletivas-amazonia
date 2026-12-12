@@ -1,6 +1,5 @@
 import { LotesService } from './lotes.service';
 import { DbContextService } from '../common/db-context.service';
-import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 
 function buildTxMock() {
@@ -54,15 +53,13 @@ describe('LotesService', () => {
     tx = buildTxMock();
     const dbContext = new DbContextService();
     dbContext.tx = tx as never;
-    // $transaction so chama o callback com o MESMO tx mockado -- nos
-    // testes nao ha distincao real entre a transacao da requisicao
-    // (app_fornecedor, via dbContext) e a independente (app_service, via
-    // prisma.$transaction) que fechar/despachar/entregar/marcarNaoDespachado
-    // abrem (mesmo padrao de casamento.service.spec.ts).
-    const prisma = { $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(tx)) };
+    // fechar/despachar/entregar/marcarNaoDespachado reusam a mesma
+    // transacao da requisicao (dbContext.getTx()) desde a correcao do
+    // deadlock de conexao sob connection_limit=1 (ver nota em
+    // LotesService.fechar) -- nao abrem mais transacao propria.
     auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
     eventos = { emitir: jest.fn() };
-    service = new LotesService(dbContext, prisma as unknown as PrismaService, auditoria as never, eventos as never);
+    service = new LotesService(dbContext, auditoria as never, eventos as never);
   });
 
   describe('listar', () => {
