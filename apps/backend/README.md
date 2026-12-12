@@ -54,17 +54,39 @@ tcc_db)" já presentes (comentadas) no seu `.env` em vez das linhas do Supabase.
 
 ### Banco no Supabase
 
-Aponte `DATABASE_URL` (via pooler, `pgbouncer=true&connection_limit=1`) e
+Aponte `DATABASE_URL` (via pooler, `pgbouncer=true&connection_limit=5`) e
 `DIRECT_URL` (conexão direta, porta 5432 — a 6543/pooler em modo transação não
 suporta os advisory locks do Prisma Migrate) pro seu projeto. Runbook completo,
 incluindo os 3 achados reais de permissão do deploy original:
 [`../../docs/deploy-supabase.md`](../../docs/deploy-supabase.md).
 
+**`connection_limit=5`, não `1`** (PARTE 4, 12/12/2026): o valor original (`1`)
+causava deadlock real quando um fluxo que reusa a transação por-requisição
+(`CasamentoService`, `LotesService.fechar/despachar/entregar/marcarNaoDespachado`)
+coincidia com `AuthService.revogarFamiliaIndependente` (que precisa de uma
+transação própria, independente) — com só 1 conexão no pool, isso é deadlock
+garantido; com 5, sobra conexão. **Esse deadlock específico está verificado como
+resolvido**: seed de demonstração completo contra o Supabase (job de casamento + as
+6 transições de estado) e o teste de `AuthService.revogarFamiliaIndependente`
+(`test/auth.e2e-spec.ts`, caso "PARTE 4 (D)") sem erro.
+
+**Achado real, não resolvido** (mesma verificação): o e2e de concorrência do
+rateio (`test/concorrencia-rateio.e2e-spec.ts`, caso B — 8 compradores diferentes
+aderindo ao mesmo lote simultaneamente com o fechamento, 50 corridas) continua
+falhando contra o Supabase, mesmo testado até `connection_limit=10` — o sintoma é
+"Timed out fetching a new connection from the pool" numa das 9 requisições HTTP
+genuinamente simultâneas, não um bug de lógica (localmente, com latência baixa,
+passa 50/50 de forma consistente). Esse é um cenário adversarial (9 requisições no
+mesmo instante contra o mesmo lote) que não corresponde ao uso real da demonstração
+— mas é uma limitação real de robustez sob esse tipo de carga que ficou documentada
+em vez de forçada a passar. Ver `docs/estado-final.md` ("PARTE 4") pro
+detalhamento completo.
+
 **Latência observada contra o Supabase** (medida em 12/12/2026): cada query via
 Prisma através do pooler custa ~1-2s de ida-e-volta (bem mais que um `SELECT 1` via
 `psql` direto, ~150-400ms) — overhead do protocolo do Prisma sob pooler em modo
-transação, não do `connection_limit=1` em si (confirmado testando com
-`connection_limit=5`: a latência por query não mudou). Por isso o `RlsInterceptor`
+transação, não do `connection_limit` em si (confirmado comparando `connection_limit=1`
+vs. `5`: a latência por query não muda). Por isso o `RlsInterceptor`
 usa `maxWait`/`timeout` bem mais generosos que o default do Prisma ao rodar contra o
 Supabase — ver o comentário em `src/common/rls.interceptor.ts`. Fluxos com várias
 queries sequenciais (job de casamento, fechamento de lote) ficam perceptivelmente

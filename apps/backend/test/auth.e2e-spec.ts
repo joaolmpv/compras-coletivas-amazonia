@@ -131,6 +131,51 @@ describe('AuthModule (e2e)', () => {
     expect(rt1DepoisDoReuso.body.error.code).toBe('REFRESH_TOKEN_INVALIDO');
   });
 
+  // PARTE 4 (D): AuthService.revogarFamiliaIndependente tem a MESMA forma
+  // que o bug corrigido em CasamentoService/LotesService na PARTE 3
+  // (abre transacao PROPRIA enquanto a transacao da requisicao, aberta
+  // pelo RlsInterceptor, ainda esta aberta) -- mas foi deixado assim de
+  // proposito, porque precisa sobreviver ao rollback da requisicao
+  // externa (ver o comentario em auth.service.ts). Duas propriedades
+  // verificadas de verdade, contra o pool configurado em .env (nao
+  // mockado):
+  //   1. Nao trava: sob connection_limit baixo, a transacao independente
+  //      competindo pela mesma conexao da transacao externa (ja aberta)
+  //      poderia travar exatamente como o bug da PARTE 3 -- a chamada
+  //      tem que voltar rapido, nao no timeout de dezenas de segundos.
+  //   2. Sobrevive ao rollback: a propria refresh() so faz SELECT antes
+  //      de chamar revogarFamiliaIndependente -- quando o reuso e
+  //      detectado, a unica escrita de toda a requisicao e a da
+  //      transacao independente (commitada sozinha, antes do throw que
+  //      reverte a transacao externa). Confirmado direto no banco (fora
+  //      da API), nao so pelo proximo refresh falhar.
+  it('PARTE 4 (D): revogarFamiliaIndependente nao trava sob o pool configurado e sobrevive ao rollback da requisicao externa', async () => {
+    const email = emailDe('i');
+    const { refreshToken: rt0 } = await cadastrarEFazerLogin('i');
+
+    await request(app.getHttpServer()).post('/auth/refresh').send({ refreshToken: rt0 }).expect(201);
+
+    const inicio = Date.now();
+    await request(app.getHttpServer()).post('/auth/refresh').send({ refreshToken: rt0 }).expect(401);
+    const duracaoMs = Date.now() - inicio;
+    // Bem abaixo do maxWait/timeout configurado no RlsInterceptor (20s/60s,
+    // ver src/common/rls.interceptor.ts) -- um deadlock de conexao
+    // apareceria como essa chamada demorando ate um desses limites, nao
+    // como um 401 rapido.
+    expect(duracaoMs).toBeLessThan(10_000);
+
+    const usuario = await limpeza.usuario.findFirstOrThrow({ where: { email } });
+
+    const sessoes = await limpeza.sessaoRefreshToken.findMany({ where: { usuarioId: usuario.id } });
+    expect(sessoes.length).toBeGreaterThan(0);
+    expect(sessoes.every((s) => s.revokedAt !== null)).toBe(true);
+
+    const logs = await limpeza.logAuditoria.findMany({
+      where: { entidade: 'Auth', entidadeId: usuario.id, acao: 'REFRESH_REUSO_DETECTADO' },
+    });
+    expect(logs.length).toBeGreaterThan(0);
+  });
+
   it('logout revoga o refresh token -- uso subsequente falha', async () => {
     const { refreshToken } = await cadastrarEFazerLogin('f');
 

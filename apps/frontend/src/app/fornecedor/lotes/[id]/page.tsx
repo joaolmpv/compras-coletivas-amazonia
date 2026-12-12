@@ -3,6 +3,8 @@ import { exigirSessao } from "@/lib/auth/session";
 import { ApiError } from "@/lib/api";
 import { buscarLoteFornecedor, buscarRepasse } from "@/lib/fornecedor-lotes";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TransicoesLote } from "@/components/fornecedor/transicoes-lote";
+import { STATUS_LOTE_LABEL } from "@/lib/lote-labels";
 
 const formatadorMoeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -32,14 +34,15 @@ export default async function LoteFornecedorDetalhePage({ params }: { params: Pr
 
       <Card>
         <CardHeader>
-          <CardTitle>Status: {lote.status}</CardTitle>
+          <CardTitle>Status: {STATUS_LOTE_LABEL[lote.status] ?? lote.status}</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-1">
+        <CardContent className="space-y-3">
           <p className="text-sm">
             Custo total do frete:{" "}
             {lote.totalCost !== null ? formatadorMoeda.format(lote.totalCost) : "ainda não definido"}
           </p>
           {lote.motivoCancelamento && <p className="text-sm">Motivo do cancelamento: {lote.motivoCancelamento}</p>}
+          <TransicoesLote loteId={lote.id} status={lote.status} />
         </CardContent>
       </Card>
 

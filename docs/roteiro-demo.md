@@ -18,28 +18,30 @@ estado). **Anote esses IDs antes de começar** — eles mudam a cada execução 
 (não são fixos como as credenciais). Se o seed já rodou antes, rodar de novo é seguro
 (limpa e recria do zero).
 
-## Honestidade sobre o que é clicável na interface
+## O que é clicável na interface (PARTE 4)
 
 A máquina de estados completa do `Lote` é: `CANDIDATO → ABERTO → FECHADO →
 DESPACHADO → ENTREGUE` (ou `FECHADO → CANCELADO`, se o fornecedor não despachar).
-**Nem toda transição tem botão na interface:**
+Toda transição agora tem botão na interface:
 
-| Transição | Quem aciona | Tem tela? |
+| Transição | Quem aciona | Tela |
 |---|---|---|
-| criação do `CANDIDATO` (job de casamento) | `@Cron` automático (1x/hora) ou `POST /admin/casamento/executar` | **Não** — só via API/seed |
-| `CANDIDATO → ABERTO` / `CANCELADO` (confirmar/recusar) | Fornecedor | **Sim** — `/fornecedor/lotes` |
-| adesão do comprador (`PedidoLote`) | Comprador | **Sim** — `/lotes` → `/lotes/[id]` |
-| `ABERTO → FECHADO`, `FECHADO → DESPACHADO`, `DESPACHADO → ENTREGUE`, `FECHADO → CANCELADO` (não despachou) | Fornecedor (API) | **Não** — só via API/seed. Ver nota abaixo |
-| avaliação pós-entrega | Comprador | **Sim** — `/pedidos/[id]/avaliar` (só aparece se o pedido estiver elegível) |
+| criação do `CANDIDATO` (job de casamento) | Admin (manual) ou `@Cron` (1x/hora, automático) | `/admin` — "Executar agora" |
+| `CANDIDATO → ABERTO` / `CANCELADO` (confirmar/recusar) | Fornecedor | `/fornecedor/lotes` (lista) ou `/fornecedor/lotes/[id]` |
+| adesão do comprador (`PedidoLote`) | Comprador | `/lotes` → `/lotes/[id]` |
+| `ABERTO → FECHADO` (fechar) | Fornecedor | `/fornecedor/lotes/[id]` |
+| `FECHADO → DESPACHADO` (despachar) / `FECHADO → CANCELADO` (marcar não despachado) | Fornecedor | `/fornecedor/lotes/[id]` |
+| `DESPACHADO → ENTREGUE` (confirmar entrega) | Fornecedor | `/fornecedor/lotes/[id]` |
+| avaliação pós-entrega | Comprador | `/pedidos/[id]/avaliar` (só aparece se o pedido estiver elegível) |
 
-Isso **não é um bug** — é o escopo real construído até agora (F3 implementou a
-máquina de estados simulada no backend porque nada no sistema levava um lote a
-`ENTREGUE`/`CANCELADO`, pré-requisito pra liberar avaliação; nenhuma tela de
-"despachar"/"entregar" foi pedida além disso). Pra demonstração, use o seed pra
-deixar lotes já em `FECHADO`/`DESPACHADO`/`ENTREGUE`/`CANCELADO` prontos pra mostrar
-na tela (breakdown, avaliação, perfil do fornecedor), e narre a transição em si como
-parte da arquitetura (pode mostrar o `curl`/log do seed rodando, se quiser) — sem
-fingir que há um botão que não existe.
+Cada botão de transição (fechar/despachar/entregar/marcar não despachado/
+confirmar/recusar) mostra o resultado de duas formas: um erro inline (inclusive
+`429` de rate limiting) se a ação falhar, sem navegar; ou, em caso de sucesso, a
+própria página de detalhe do lote recarrega com o status novo — ela sempre busca o
+lote fresco do backend, então "mostrar o estado resultante" é só o `<h1>`/badge de
+status já estar atualizado. O SSE (E7) dispara em paralelo, pelo mesmo mecanismo de
+sempre — quem estiver com `/lotes` ou `/fornecedor/lotes` aberto noutra aba recebe o
+toast de mudança de status independente de quem clicou o botão.
 
 ## Contas (todas com senha `DemoTcc2026!`, claramente fictícias)
 
@@ -72,14 +74,17 @@ fingir que há um botão que não existe.
 
 ### 4. Descoberta de lote `ABERTO` + notificação (SSE)
 
-- Tela: `/lotes` (logado como comprador)
-- Resultado esperado: o lote no estado `ABERTO` aparece na lista. Pra mostrar a
-  notificação em tempo real (E7): com a tela aberta, dispare noutra aba/terminal
-  `POST /admin/casamento/executar` (login como admin) — se houver uma nova intenção
-  casando, um toast aparece sem recarregar a página. Alternativa mais simples: abra
-  `/lotes` em duas abas (dois compradores) e mostre que cada um só recebe evento do
-  que lhe pertence (isolamento por identidade, testado em
-  `test/eventos-sse.e2e-spec.ts`)
+- Tela: `/lotes` (logado como comprador), aberta numa aba
+- Ação: noutra aba, logado como admin, vá em `/admin` e clique "Executar agora" (job
+  de casamento) — se houver intenção e disponibilidade suficientes, cria um `Lote`
+  `CANDIDATO` novo (mostra a contagem na própria tela: lotes criados / descartados
+  por capacidade)
+- Resultado esperado: o lote `ABERTO` do seed já aparece normalmente na lista de
+  `/lotes`. Pra ver o SSE de verdade: depois do fornecedor confirmar um `CANDIDATO`
+  (passo 6), a aba do comprador aberta em `/lotes` recebe um toast "lote abriu" sem
+  recarregar — teste isolamento abrindo `/lotes` em duas abas (dois compradores
+  diferentes) e confirmando que cada um só recebe evento do que lhe pertence
+  (testado em `test/eventos-sse.e2e-spec.ts`)
 
 ### 5. Adesão + rateio transparente
 
@@ -94,18 +99,30 @@ fingir que há um botão que não existe.
 
 - Login como `fornecedor1.demo@example.com`
 - Tela: `/fornecedor/lotes`
-- Resultado esperado: o lote `CANDIDATO` do seed aparece com botões de confirmar/
-  recusar. Confirmar o lote → ele some da lista de `CANDIDATO` e os compradores com
-  intenção casada recebem o evento SSE "lote abriu" (mesmo mecanismo do passo 4)
+- Ação: no lote `CANDIDATO`, clique "Confirmar" (ou "Recusar", pra ver o caminho de
+  cancelamento)
+- Resultado esperado: o lote some da lista de `CANDIDATO` e passa pro status novo
+  (`ABERTO`, se confirmado); os compradores com intenção casada recebem o evento SSE
+  "lote abriu" (mesmo mecanismo do passo 4)
 
-### 7. Fechamento, despacho e entrega (já materializados pelo seed)
+### 7. Fechamento, despacho e entrega — ao vivo
 
-- Tela: `/lotes/[id]` com o ID `FECHADO`, `DESPACHADO` ou `ENTREGUE` anotado do seed
-- Resultado esperado: o breakdown mostra `totalCost`/`costShare` já calculados
-  (nascem no fechamento) e o status de pagamento (`RETIDO` → `LIBERADO` quando
-  `ENTREGUE`). Narre que essas transições rodam como `app_service` numa transação
-  que reusa a conexão da requisição (achado real de deadlock sob
-  `connection_limit=1` do Supabase, corrigido — ver `docs/estado-final.md`)
+- Tela: `/fornecedor/lotes/[id]` — comece pelo lote `ABERTO` do seed (ou pelo que o
+  comprador aderiu no passo 5)
+- Ação 1: clique "Fechar lote" (`ABERTO → FECHADO`) — a própria tela mostra o status
+  novo e o `totalCost` calculado (nasce no fechamento)
+- Ação 2: clique "Despachar" (`FECHADO → DESPACHADO`) — ou "Marcar não despachado"
+  pra mostrar o caminho de cancelamento que ainda libera avaliação
+  (`FORNECEDOR_NAO_DESPACHOU`)
+- Ação 3: clique "Confirmar entrega" (`DESPACHADO → ENTREGUE`) — o pagamento muda de
+  `RETIDO` pra `LIBERADO` e o repasse do fornecedor é criado
+- Pra não repetir o fluxo todo na defesa, os lotes `FECHADO`/`DESPACHADO`/`ENTREGUE`
+  já vêm prontos do seed — mostre o resultado final direto, e opcionalmente refaça
+  **só uma** transição ao vivo (ex: o `DESPACHADO` do seed → clique "Confirmar
+  entrega" e mostre o status mudando na tela)
+- Narre, se quiser aprofundar: essas transições rodam como `app_service` numa
+  transação que reusa a conexão da requisição (achado real de deadlock sob
+  `connection_limit` baixo, corrigido — ver `docs/estado-final.md`)
 
 ### 8. Avaliação pós-entrega e reputação
 
@@ -115,14 +132,16 @@ fingir que há um botão que não existe.
   reputação), mostre em vez disso o resultado: `/fornecedores/[id]` com o índice de
   reputação (OE4) e o histórico de avaliações públicas
 
-### 9. Painel admin (lista + auditoria)
+### 9. Painel admin (casamento + lista + auditoria)
 
 - Login como `admin.demo@example.com`
 - Tela: `/admin`
-- Resultado esperado: lista de todos os lotes (sem anonimização, D-E) com
-  fornecedor + reputação; lista de fornecedores; botão "verificar auditoria" mostra
-  `totalLinhas`, `integra: true` e `primeiraQuebraId: null` — prova de que a cadeia
-  de hash (E6) está íntegra depois de toda a demonstração
+- Resultado esperado: botão "Executar agora" (job de casamento, ver passo 4);
+  lista de todos os lotes (sem anonimização, D-E) com fornecedor + reputação; lista
+  de fornecedores; botão "verificar auditoria" mostra `totalLinhas`, `integra: true`
+  e `primeiraQuebraId: null` — prova de que a cadeia de hash (E6) está íntegra
+  depois de toda a demonstração (inclusive as transições que você acabou de clicar
+  no passo 7)
 
 ### 10. Rate limiting (429)
 

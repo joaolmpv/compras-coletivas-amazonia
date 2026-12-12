@@ -186,6 +186,13 @@ export interface ResultadoVerificacaoAuditoria {
   detalhe: string | null;
 }
 
+/** Forma devolvida por POST /admin/casamento/executar (ver
+ * CasamentoService.ResultadoCasamento no backend). */
+export interface ResultadoCasamento {
+  lotesCriados: string[];
+  descartadosPorCapacidade: number;
+}
+
 /** E7 -- payload de cada evento SSE (EventosLoteService.EventoLote no
  * backend). compradorIds nunca chega aqui de verdade pro comprador olhar
  * a lista inteira -- o filtro por identidade ja aconteceu no servidor

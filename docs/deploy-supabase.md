@@ -20,9 +20,27 @@
 ## 1. `.env`
 
 ```bash
-DATABASE_URL="postgresql://app_backend.<ref>:<SENHA_APP_BACKEND>@aws-0-<regiao>.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=1"
+DATABASE_URL="postgresql://app_backend.<ref>:<SENHA_APP_BACKEND>@aws-0-<regiao>.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
 DIRECT_URL="postgresql://postgres.<ref>:<SENHA_POSTGRES>@aws-0-<regiao>.pooler.supabase.com:5432/postgres"
 ```
+
+**`connection_limit=5`, não mais `1`** (subido na PARTE 4, 12/12/2026):
+o valor original (`1`) causou um deadlock real de transação — um fluxo
+que reusa a transação por-requisição (`CasamentoService`,
+`LotesService.fechar/despachar/entregar/marcarNaoDespachado`) mais um que
+abre uma transação PRÓPRIA independente (`AuthService.revogarFamiliaIndependente`)
+podem, juntos, precisar de mais de uma conexão simultânea — com
+`connection_limit=1` isso é garantidamente impossível sem deadlock. Com
+`5` sobra conexão pra esse caso específico, sem abrir mão do
+"pooler-safe" original (ainda bem abaixo do limite de conexões do plano
+gratuito do Supabase) — verificado com o seed de demonstração completo e
+o teste dedicado de `revogarFamiliaIndependente`, ambos sem erro. **Não
+verificado sob concorrência adversarial real** (muitas requisições HTTP
+simultâneas de atores diferentes): o e2e de concorrência do rateio
+continua falhando contra o Supabase mesmo em `connection_limit=10`, por
+esgotamento do pool sob 9 requisições simultâneas — não é o cenário da
+demonstração, mas é uma limitação real documentada, não escondida. Ver
+`docs/estado-final.md` ("PARTE 4") pro achado completo.
 
 **Achado real — `DATABASE_URL` nunca deve usar o usuário `postgres`.** No
 Supabase, `postgres` tem `BYPASSRLS` por padrão (confirmado via `\du` —
